@@ -1,0 +1,594 @@
+---
+title: "EV_emissions_pre_processing"
+output: html_document
+date: "2023-09-05"
+---
+
+```{r}
+#library(plyr)
+library(dplyr)
+library(knitr)
+library(stringr)
+library(ggplot2)
+library(ggpubr)
+library(mgcv)
+library(scales)
+library(multiwayvcov)
+library(sf)
+library(rgdal)
+library(data.table)
+library(igraph)
+library(stringi)
+library(here)
+library(splitstackshape)
+library(beepr)
+library(tidyverse)
+library(zoo)
+library(splines2)
+library(Polychrome)
+library(wesanderson)
+library(hdf5r)
+library(hms)
+```
+# Historical Registrations
+
+```{r}
+folder.path <- here("\Pre_EVI_Pro_data")
+```
+
+```{r}
+evs.per.state.2016 <- read.csv(paste0(folder.path, 'EV_registrations_2016.csv'))
+evs.per.state.2017 <- read.csv(paste0(folder.path, 'EV_registrations_2017.csv'))
+evs.per.state.2018 <- read.csv(paste0(folder.path, 'EV_registrations_2018.csv'))
+evs.per.state.2019 <- read.csv(paste0(folder.path, 'EV_registrations_2019.csv'))
+evs.per.state.2020 <- read.csv(paste0(folder.path, 'EV_registrations_2020.csv'))
+evs.per.state.2021 <- read.csv(paste0(folder.path, 'EV_registrations_2021.csv'))
+evs.per.state.2022 <- read.csv(paste0(folder.path, 'EV_registrations_2022.csv'))
+evs.per.state.historical <- rbind(evs.per.state.2016, evs.per.state.2017, evs.per.state.2018, 
+                                   evs.per.state.2019, evs.per.state.2020, evs.per.state.2021, evs.per.state.2022)
+write_csv(evs.per.state.historical, paste0(folder.path, 'EV_registrations_2016_2022.csv'))
+```
+
+
+Using AEO projections of % BEV and % PHEV each year and scaling for national vehicle stock projections
+
+# AEO 2023 scenario
+```{r}
+upper.bound.year <- 2050
+aeo.EV.projections <- read_csv(paste0(folder.path, 'annual_energy_outlook_projection.csv'), show_col_types = FALSE)
+scenario <- "aeo"
+   # cars that are BEV (vs. PHEV)
+BEV.ratio <- aeo.EV.projections %>% filter(year == upper.bound.year) %>% .$BEV_ratio # percent of electric
+vehicle.stock.2022 <- aeo.EV.projections %>% filter(year == 2022) %>% .$total_stock
+vehicle.stock.upper <- aeo.EV.projections %>% filter(year == upper.bound.year) %>% .$total_stock
+years_possible <- expand.grid(year = seq(from=2016, upper.bound.year, by=1), 
+                              State = unique(evs.per.state.2016$State))
+
+evs.per.state.aeo <- evs.per.state.historical %>% 
+  right_join(years_possible, by = c('State', 'year')) %>%
+  left_join(aeo.EV.projections %>% dplyr::select(year, total_stock, BEV_percent, PHEV_percent), by = c('year')) %>%
+  left_join(evs.per.state.2022 %>% dplyr::select(State, vehicle_total), by = c('State')) %>%
+  mutate(scenario_percent = scenario,
+    vehicle_total.x = ifelse(year == upper.bound.year, vehicle_total.y * (vehicle.stock.upper/vehicle.stock.2022), vehicle_total.x)) %>%
+group_by(State) %>%
+  mutate(
+    vehicle_total = splinefun(x=year, y= vehicle_total.x, method = "monoH.FC")(year),# ifelse(is.na(vehicle_total.x), vehicle_total.y * (total_stock/vehicle.stock.2022), vehicle_total.x),
+    BEV_percent = ifelse(is.na(BEV_percent.x), BEV_percent.y, BEV_percent.x),
+    PHEV_percent = ifelse(is.na(PHEV_percent.x), PHEV_percent.y, PHEV_percent.x),
+    total_EV_percent = BEV_percent+PHEV_percent,
+    BEV_count = vehicle_total * BEV_percent,
+    PHEV_count = vehicle_total * PHEV_percent) %>% ungroup() %>%
+  dplyr::select(-BEV_percent.x, -PHEV_percent.x, -BEV_percent.y, -PHEV_percent.y, -total_stock, -vehicle_total.x, -vehicle_total.y)%>%
+  mutate(EV_turnover = order_by(year, total_EV_percent - lag(total_EV_percent)))
+Vehicle.Stock.Scenarios <- evs.per.state.aeo
+
+```
+
+# HALF AEO (for scenario in appendix where half of the AEO 2023 adoption is reached by 2050) extremely pessimistic
+
+```{r}
+upper.bound.year <- 2050
+aeo.EV.projections <- read_csv(paste0(folder.path, 'annual_energy_outlook_projection.csv'), show_col_types = FALSE)
+scenario <- "half_aeo"
+   # cars that are BEV (vs. PHEV)
+BEV.ratio <- aeo.EV.projections %>% filter(year == upper.bound.year) %>% .$BEV_ratio # percent of electric
+vehicle.stock.2022 <- aeo.EV.projections %>% filter(year == 2022) %>% .$total_stock
+vehicle.stock.upper <- aeo.EV.projections %>% filter(year == upper.bound.year) %>% .$total_stock
+years_possible <- expand.grid(year = seq(from=2016, upper.bound.year, by=1), 
+                              State = unique(evs.per.state.2016$State))
+
+evs.per.state.half.aeo <- evs.per.state.historical %>% 
+  right_join(years_possible, by = c('State', 'year')) %>%
+  left_join(aeo.EV.projections %>% dplyr::select(year, total_stock, BEV_percent, PHEV_percent), by = c('year')) %>%
+  left_join(evs.per.state.2022 %>% dplyr::select(State, vehicle_total), by = c('State')) %>%
+  mutate(scenario_percent = scenario,
+    vehicle_total.x = ifelse(year == upper.bound.year, vehicle_total.y * (vehicle.stock.upper/vehicle.stock.2022), vehicle_total.x)) %>%
+group_by(State) %>%
+  mutate(
+    vehicle_total = splinefun(x=year, y= vehicle_total.x, method = "monoH.FC")(year),# ifelse(is.na(vehicle_total.x), vehicle_total.y * (total_stock/vehicle.stock.2022), vehicle_total.x),
+    BEV_percent = ifelse(is.na(BEV_percent.x), BEV_percent.y, BEV_percent.x/2),
+    PHEV_percent = ifelse(is.na(PHEV_percent.x), PHEV_percent.y, PHEV_percent.x/2),
+    total_EV_percent = BEV_percent+PHEV_percent,
+    BEV_count = vehicle_total * BEV_percent,
+    PHEV_count = vehicle_total * PHEV_percent) %>% ungroup() %>%
+  dplyr::select(-BEV_percent.x, -PHEV_percent.x, -BEV_percent.y, -PHEV_percent.y, -total_stock, -vehicle_total.x, -vehicle_total.y)%>%
+  mutate(EV_turnover = order_by(year, total_EV_percent - lag(total_EV_percent)))
+Vehicle.Stock.Scenarios <- rbind(Vehicle.Stock.Scenarios, evs.per.state.half.aeo)
+
+```
+
+# IRA, maintained ratio of 2024 adoption by state to 2050 IRA projected mean adoption (also a scenario in the appendix...)
+
+```{r}
+upper.bound.year <- 2050
+aeo.EV.projections <- read_csv(paste0(folder.path, 'annual_energy_outlook_projection.csv'), show_col_types = FALSE)
+scenario <- "IRA_ratio"
+   # cars that are BEV (vs. PHEV)
+BEV.ratio <- aeo.EV.projections %>% filter(year == upper.bound.year) %>% .$BEV_ratio # percent of electric
+vehicle.stock.2022 <- aeo.EV.projections %>% filter(year == 2022) %>% .$total_stock # 0.0121893 EVs in 2023
+vehicle.stock.upper <- aeo.EV.projections %>% filter(year == upper.bound.year) %>% .$total_stock
+years_possible <- expand.grid(year = seq(from=2016, upper.bound.year, by=1), 
+                              State = unique(evs.per.state.2016$State))
+evs.per.state.2022 <- evs.per.state.2022 %>% mutate( OG_2022_percent = total_EV_percent)
+evs.per.state.IRA.ratio <- evs.per.state.historical %>% 
+  right_join(years_possible, by = c('State', 'year')) %>%
+  left_join(aeo.EV.projections %>% dplyr::select(year, total_stock, BEV_percent, PHEV_percent), by = c('year')) %>%
+  left_join(evs.per.state.2022 %>% dplyr::select(State, vehicle_total, OG_2022_percent), by = c('State')) %>%
+  mutate(scenario_percent = scenario,
+    vehicle_total.x = ifelse(year == upper.bound.year, vehicle_total.y * (vehicle.stock.upper/vehicle.stock.2022), vehicle_total.x)) %>%
+group_by(State) %>%
+  mutate(
+    vehicle_total = splinefun(x=year, y= vehicle_total.x, method = "monoH.FC")(year),# ifelse(is.na(vehicle_total.x), vehicle_total.y * (total_stock/vehicle.stock.2022), vehicle_total.x),
+    BEV_percent = ifelse(is.na(BEV_percent.x), BEV_percent.y, BEV_percent.x) * (OG_2022_percent/0.0121893),
+    PHEV_percent = ifelse(is.na(PHEV_percent.x), PHEV_percent.y, PHEV_percent.x) * (OG_2022_percent/0.0121893),
+    total_EV_percent = BEV_percent+PHEV_percent,
+    BEV_count = vehicle_total * BEV_percent,
+    PHEV_count = vehicle_total * PHEV_percent) %>% ungroup() %>%
+  dplyr::select(-BEV_percent.x, -PHEV_percent.x, -BEV_percent.y, -PHEV_percent.y, -total_stock, -vehicle_total.x, -vehicle_total.y, -OG_2022_percent)%>%
+  mutate(EV_turnover = order_by(year, total_EV_percent - lag(total_EV_percent)))
+Vehicle.Stock.Scenarios <- rbind(Vehicle.Stock.Scenarios, evs.per.state.IRA.ratio)
+
+```
+# EPA ruling from 2024
+
+```{r}
+
+years_possible <- expand.grid(year = seq(from=2016, upper.bound.year, by=1), 
+                                State = unique(evs.per.state.2016$State))
+  
+evs.per.state.EPA <- evs.per.state.historical %>%
+  mutate(EV_turnover = order_by(year, total_EV_percent - lag(total_EV_percent))) %>%
+       #  EV_turnover = ifelse(is.na(EV_turnover), 0, EV_turnover)) %>%
+  select(-vehicle_total) %>%
+  right_join(years_possible, by = c('State', 'year')) %>%
+  left_join(evs.per.state.aeo %>% select('State', 'year', 'vehicle_total'), by = c('State', 'year')) %>%
+  right_join(aeo.EV.projections %>% select(year, BEV_ratio), by = c('year')) %>%
+  group_by(State) %>% arrange(year) %>%
+  mutate(EV_turnover = ifelse(year == 2027, 0.0192, EV_turnover),
+         EV_turnover = ifelse(year == 2028, 0.0222, EV_turnover),
+         EV_turnover = ifelse(year == 2029, 0.0282, EV_turnover),
+         EV_turnover = ifelse(year == 2030, 0.0318, EV_turnover),
+         EV_turnover = ifelse(year == 2031, 0.0372, EV_turnover),
+         EV_turnover = ifelse(year == 2032, 0.0414, EV_turnover),
+         EV_turnover = ifelse(year == 2050, 0.0414, EV_turnover),
+         EV_turnover = ifelse(EV_turnover<0, 0, EV_turnover),
+         EV_percent_added = na.approx(EV_turnover))
+       #  EV_percent_added = ifelse(year<2022, 0, EV_percent_added))
+  
+for(state_name in unique(evs.per.state.EPA$State)){
+  evs.per.state <- evs.per.state.EPA %>% filter(State == state_name) %>% arrange(year)
+  for(i in 1:nrow(evs.per.state)){
+      first_percent <- evs.per.state$total_EV_percent[1]
+      old_percent <- ifelse(i<10, first_percent, evs.per.state$total_EV_percent[i-9])
+      previous_percent <- ifelse(i<2,first_percent, evs.per.state$total_EV_percent[i-1])
+      new_percent <- (previous_percent)+(evs.per.state$EV_percent_added[i])-(0.06*(old_percent))
+      evs.per.state$total_EV_percent[i]<- new_percent
+      evs.per.state.EPA[evs.per.state.EPA$State == state_name & evs.per.state.EPA$year == evs.per.state$year[i], 'total_EV_percent'][[1]]        <- new_percent
+    #  print(new_percent)
+  }
+}
+evs.per.state.EPA <- evs.per.state.EPA %>%
+  mutate(BEV_ratio = ifelse(year>2026, 0.82, BEV_ratio),
+         BEV_percent = ifelse(is.na(BEV_percent), total_EV_percent * BEV_ratio, BEV_percent),
+         PHEV_percent = ifelse(is.na(PHEV_percent), total_EV_percent - BEV_percent, PHEV_percent),
+         BEV_count = ifelse(is.na(BEV_count), vehicle_total * BEV_percent, BEV_count),
+         PHEV_count = ifelse(is.na(PHEV_count), vehicle_total * PHEV_percent, PHEV_count),
+         EV_turnover = total_EV_percent,
+         scenario_percent = 'EPA') %>% 
+  ungroup() %>% 
+  filter(!(year %in% c(2016, 2017, 2018, 2019, 2020, 2021, 2022))) %>%
+  dplyr::select(-BEV_ratio, -EV_percent_added)#, -`total_EV_percent$total_EV_percent`)
+Vehicle.Stock.Scenarios <- rbind(Vehicle.Stock.Scenarios, evs.per.state.EPA)
+
+```
+
+
+# Biden administration goal of 50% sales by 2030
+
+```{r}
+
+years_possible <- expand.grid(year = seq(from=2016, upper.bound.year, by=1), 
+                                State = unique(evs.per.state.2016$State))
+  
+evs.per.state.Biden <- evs.per.state.historical %>%
+  mutate(EV_turnover = order_by(year, total_EV_percent - lag(total_EV_percent))) %>%
+       #  EV_turnover = ifelse(is.na(EV_turnover), 0, EV_turnover)) %>%
+  select(-vehicle_total) %>%
+  right_join(years_possible, by = c('State', 'year')) %>%
+  left_join(evs.per.state.aeo %>% select('State', 'year', 'vehicle_total'), by = c('State', 'year')) %>%
+  right_join(aeo.EV.projections %>% select(year, BEV_ratio), by = c('year')) %>%
+  group_by(State) %>% arrange(year) %>%
+  mutate(EV_turnover = ifelse(year == 2030, 0.03, EV_turnover),
+         EV_turnover = ifelse(year == 2050, 0.03, EV_turnover),
+         EV_turnover = ifelse(EV_turnover<0, 0, EV_turnover),
+         EV_percent_added = na.approx(EV_turnover))
+       #  EV_percent_added = ifelse(year<2022, 0, EV_percent_added))
+  
+for(state_name in unique(evs.per.state.Biden$State)){
+  evs.per.state <- evs.per.state.Biden %>% filter(State == state_name) %>% arrange(year)
+  for(i in 1:nrow(evs.per.state)){
+      first_percent <- evs.per.state$total_EV_percent[1]
+      old_percent <- ifelse(i<10, first_percent, evs.per.state$total_EV_percent[i-9])
+      previous_percent <- ifelse(i<2,first_percent, evs.per.state$total_EV_percent[i-1])
+      new_percent <- (previous_percent)+(evs.per.state$EV_percent_added[i])-(0.06*(old_percent))
+      evs.per.state$total_EV_percent[i]<- new_percent
+      evs.per.state.Biden[evs.per.state.Biden$State == state_name & evs.per.state.Biden$year == evs.per.state$year[i], 'total_EV_percent'][[1]]        <- new_percent
+    #  print(new_percent)
+  }
+}
+evs.per.state.Biden <- evs.per.state.Biden %>%
+  mutate(
+         BEV_percent = ifelse(is.na(BEV_percent), total_EV_percent * BEV_ratio, BEV_percent),
+         PHEV_percent = ifelse(is.na(PHEV_percent), total_EV_percent - BEV_percent, PHEV_percent),
+         BEV_count = ifelse(is.na(BEV_count), vehicle_total * BEV_percent, BEV_count),
+         PHEV_count = ifelse(is.na(PHEV_count), vehicle_total * PHEV_percent, PHEV_count),
+         EV_turnover = total_EV_percent,
+         scenario_percent = 'Biden') %>% 
+  ungroup() %>% 
+  filter(!(year %in% c(2016, 2017, 2018, 2019, 2020, 2021, 2022))) %>%
+  dplyr::select(-BEV_ratio, -EV_percent_added)#, -`total_EV_percent$total_EV_percent`)
+Vehicle.Stock.Scenarios <- rbind(Vehicle.Stock.Scenarios, evs.per.state.Biden)
+
+```
+
+
+# IRA scenario (base case)
+```{r}
+years_possible <- expand.grid(year = seq(from=2016, upper.bound.year, by=1), 
+                                State = unique(evs.per.state.2016$State))
+  
+evs.per.state.iralow <- evs.per.state.historical %>%
+  mutate(EV_turnover = order_by(year, total_EV_percent - lag(total_EV_percent))) %>%
+       #  EV_turnover = ifelse(is.na(EV_turnover), 0, EV_turnover)) %>%
+  select(-vehicle_total) %>%
+  right_join(years_possible, by = c('State', 'year')) %>%
+  left_join(evs.per.state.aeo %>% select('State', 'year', 'vehicle_total'), by = c('State', 'year')) %>%
+  right_join(aeo.EV.projections %>% select(year, BEV_ratio), by = c('year')) %>%
+  group_by(State) %>% arrange(year) %>%
+  mutate(EV_turnover = ifelse(year == 2030, 0.021, EV_turnover),#252, EV_turnover),
+         EV_turnover = ifelse(year == 2035, 0.021, EV_turnover),
+         EV_turnover = ifelse(year == 2050, 0.021, EV_turnover),
+         EV_turnover = ifelse(EV_turnover<0, 0, EV_turnover),
+         EV_percent_added = na.approx(EV_turnover))
+       #  EV_percent_added = ifelse(year<2022, 0, EV_percent_added))
+  
+for(state_name in unique(evs.per.state.iralow$State)){
+  evs.per.state <- evs.per.state.iralow %>% filter(State == state_name) %>% arrange(year)
+  for(i in 1:nrow(evs.per.state)){
+      first_percent <- evs.per.state$total_EV_percent[1]
+      old_percent <- ifelse(i<10, first_percent, evs.per.state$total_EV_percent[i-9])
+      previous_percent <- ifelse(i<2,first_percent, evs.per.state$total_EV_percent[i-1])
+      new_percent <- (previous_percent)+(evs.per.state$EV_percent_added[i])-(0.06*(old_percent))
+      evs.per.state$total_EV_percent[i]<- new_percent
+      evs.per.state.iralow[evs.per.state.iralow$State == state_name & evs.per.state.iralow$year == evs.per.state$year[i], 'total_EV_percent'][[1]]        <- new_percent
+    #  print(new_percent)
+  }
+}
+evs.per.state.iralow <- evs.per.state.iralow %>%
+  mutate(
+         BEV_percent = ifelse(is.na(BEV_percent), total_EV_percent * BEV_ratio, BEV_percent),
+         PHEV_percent = ifelse(is.na(PHEV_percent), total_EV_percent - BEV_percent, PHEV_percent),
+         BEV_count = ifelse(is.na(BEV_count), vehicle_total * BEV_percent, BEV_count),
+         PHEV_count = ifelse(is.na(PHEV_count), vehicle_total * PHEV_percent, PHEV_count),
+         EV_turnover = total_EV_percent - lag(total_EV_percent),
+         scenario_percent = 'IRALOW') %>% 
+  ungroup() %>% 
+  filter(!(year %in% c(2016, 2017, 2018, 2019, 2020, 2021, 2022))) %>%
+  dplyr::select(-EV_percent_added, -BEV_ratio)#, -`total_EV_percent$total_EV_percent`)
+#Vehicle.Stock.Scenarios <- rbind(Vehicle.Stock.Scenarios, evs.per.state.iralow)
+Vehicle.Stock.Scenarios <- rbind(Vehicle.Stock.Scenarios,evs.per.state.iralow)
+```
+
+# Roadmap to Net Zero by 2050 EV penetration by decade
+```{r}
+evs.per.state.historical <- read_csv(paste0(folder.path, 'EV_registrations_2016_2022.csv'))
+upper.bound.year <- 2050
+aeo.EV.projections <- read_csv(paste0(folder.path, 'annual_energy_outlook_projection.csv'))
+scenario <- "netzero"
+#Vehicle.Stock.Scenarios <- data.frame()
+
+   # cars that are BEV (vs. PHEV)
+BEV.ratio <- aeo.EV.projections %>% filter(year == upper.bound.year) %>% .$BEV_ratio # percent of electric
+vehicle.stock.2050 <- evs.per.state.aeo %>% filter(year == 2050) %>% .$vehicle_total
+vehicle.stock.2040 <- evs.per.state.aeo %>% filter(year == 2040) %>% .$vehicle_total
+vehicle.stock.2030 <- evs.per.state.aeo %>% filter(year == 2030) %>% .$vehicle_total
+vehicle.stock.2022 <- evs.per.state.aeo %>% filter(year == 2022) %>% .$vehicle_total
+
+evs.per.state.2030 <- evs.per.state.2022 %>% mutate(
+  year = 2030,
+  total_EV_percent = 0.2,
+  BEV_percent = 0.2 * BEV.ratio,
+  PHEV_percent = 0.2 * (1 - BEV.ratio),
+  vehicle_total = vehicle_total * (vehicle.stock.2040/vehicle.stock.2022),
+  BEV_count = round(vehicle_total * BEV_percent),
+  PHEV_count = round(vehicle_total * PHEV_percent),
+)
+evs.per.state.2040 <- evs.per.state.2022 %>% mutate(
+  year = 2040,
+  total_EV_percent = 0.6,
+  BEV_percent = 0.6 * BEV.ratio,
+  PHEV_percent = 0.6 * (1 - BEV.ratio),
+  vehicle_total = vehicle_total * (vehicle.stock.2040/vehicle.stock.2022),
+  BEV_count = round(vehicle_total * BEV_percent),
+  PHEV_count = round(vehicle_total * PHEV_percent),
+)
+evs.per.state.2050 <- evs.per.state.2022 %>% mutate(
+  year = 2050,
+  total_EV_percent = 0.86,
+  BEV_percent = 0.86 * BEV.ratio,
+  PHEV_percent = 0.86 * (1 - BEV.ratio),
+  vehicle_total = vehicle_total * (vehicle.stock.2050/vehicle.stock.2022),
+  BEV_count = round(vehicle_total * BEV_percent),
+  PHEV_count = round(vehicle_total * PHEV_percent),
+)
+evs.per.state.2050 <- evs.per.state.2022 %>% mutate(
+  year = upper.bound.year,
+  total_EV_percent = scenario,
+  BEV_percent = 0.86 * BEV.ratio,
+  PHEV_percent = 0.86 * (1 - BEV.ratio),
+  vehicle_total = vehicle_total * (vehicle.stock.2050/vehicle.stock.2022),
+  BEV_count = round(vehicle_total * BEV_percent),
+  PHEV_count = round(vehicle_total * PHEV_percent),
+)
+
+years_possible <- expand.grid(year = seq(from=2016, upper.bound.year, by=1), 
+                              State = unique(evs.per.state.2016$State))
+
+evs.per.state.netzero <- rbind(evs.per.state.historical, evs.per.state.2030, evs.per.state.2040, evs.per.state.2050) %>% 
+  mutate(vehicle_total_hist = vehicle_total,
+         BEV_count_hist = BEV_count,
+         PHEV_count_hist = PHEV_count,
+         BEV_percent_hist = BEV_count_hist/vehicle_total_hist,
+         PHEV_percent_hist = PHEV_count_hist/vehicle_total_hist,
+         total_EV_percent_hist = (BEV_count_hist + PHEV_count_hist)/vehicle_total_hist) %>%
+  select(-vehicle_total) %>%
+  right_join(years_possible, by = c('State', 'year')) %>%
+  left_join(evs.per.state.aeo %>% select('State', 'year', 'vehicle_total'), by = c('State', 'year')) %>%
+  group_by(State) %>% arrange(year) %>%
+  mutate(
+    scenario_percent = scenario,
+      total_EV_percent = splinefun(x=year, y= total_EV_percent_hist, method = "hyman")(year),
+      BEV_percent = splinefun(x=year, y = BEV_percent_hist, method = "hyman")(year),
+      PHEV_percent = splinefun(x=year, y = PHEV_percent_hist, method = "hyman")(year),
+      BEV_count = splinefun(x=year, y= BEV_count_hist, method = "hyman")(year),
+      PHEV_count = splinefun(x=year, y=PHEV_count_hist, method = "hyman")(year)) %>%
+  select(-BEV_count_hist, -PHEV_count_hist, -BEV_percent_hist, -PHEV_percent_hist,  -total_EV_percent_hist, -vehicle_total_hist)%>%
+  mutate(EV_turnover = order_by(year, total_EV_percent - lag(total_EV_percent))) %>%
+  ungroup()
+Vehicle.Stock.Scenarios <- rbind(Vehicle.Stock.Scenarios, evs.per.state.netzero)
+
+```
+# writing all of the scenarios to a CSV
+
+
+```{r}
+Vehicle.Stock.summary <- Vehicle.Stock.Scenarios%>% group_by(scenario_percent, year) %>%
+  mutate(country_count = sum(vehicle_total)) %>%
+  summarise(total_EV_percent = mean(sum(BEV_count+PHEV_count)/country_count), vehicle_total = sum(vehicle_total)) %>%
+  mutate(policy_scenario = scenario_percent) %>% select(-scenario_percent)
+write_csv(Vehicle.Stock.summary, paste0(folder.path, 'Vehicle_stock_summary_updated.csv'))
+
+```
+# plotting the scenarios adoption
+```{r}
+Vehicle.Stock.summary <- Vehicle.Stock.Scenarios%>% group_by(scenario_percent, year) %>% summarise(total_EV_percent = mean(total_EV_percent), EV_count = mean(EV_turnover)) %>% mutate(line = ifelse(scenario_percent %in% c("Biden", "netzero", "aeo", "EPA"), 'tne','owo'))
+ggplot(data = Vehicle.Stock.summary %>% arrange(factor(scenario_percent, levels = c("half_aeo", "IRA_ratio"))), #, "Biden", "netzero", "EPA"))), 
+       aes(x = year, y = total_EV_percent, color = scenario_percent, linetype =  factor(scenario_percent, levels = c( "netzero", "IRA_ratio", "EPA", "Biden","half_aeo"))))+
+  geom_line(lwd=0.9) +
+  geom_line(data = Vehicle.Stock.summary %>% filter(scenario_percent=="IRA"), 
+       aes(x = year, y = total_EV_percent), color='black', lwd=1.1)+
+  geom_line(data = Vehicle.Stock.summary %>% filter(year < 2024, scenario_percent=="aeo"), 
+       aes(x = year, y = total_EV_percent), color='black', lwd=1, linetype = 'solid') +ylab("LDV stock EV percentage")+
+  theme_bw()+scale_color_manual('Scenario',values=c('half_aeo'= "#C7522B", 'IRA_ratio'='#DCE95B')) + ylim(c(0, 1))+scale_y_continuous(labels = percent)+theme(legend.position = 'none')+scale_y_continuous(limits=c(0, 1), labels = scales::percent_format())
+```
+'aeo'= "#FD6467", 'IRALOW'="#5B1A18", 'Biden'="chocolate1", "netzero"='goldenrod2'
+values=c("aeo"=, "Biden"="#3B9AB2", "IRA" = "#E2D200", "netzero"= "#DD8D29")
+
+# taking state EV penetration yearly and assigning to CBSA by proportion of vehicle registrations
+
+
+```{r}
+state.files <- list.files(pattern = '.shp$', full.names = TRUE, recursive = TRUE, path = paste0(folder.path, 'tl_states'))
+
+  #temparary data frame to load the contents on the current file
+  appended.tracts <- data.frame()
+
+  #reading each file within the range and append them to create one file
+  for (i in 1:length(state.files)){
+    #read the file
+    currentFile = read_sf(state.files[i])
+    #Append the current file
+    appended.tracts = rbind(appended.tracts, currentFile)    
+  }
+cbsa <- read_sf(paste0(folder.path, 'NextGen_NHTS_Shapefile/NextGen_Zone_0825.shp'))
+#tracts <- read_sf(paste0(folder.path, '../tract_to_ua/cb_2019_us_tract_500k/cb_2019_us_tract_500k.shp'))
+```
+
+# matching. vehicles per tract
+```{r}
+
+proj.contig <- 5070
+cbsa <- read_sf(paste0(folder.path, 'NextGen_NHTS_Shapefile/NextGen_Zone_0825.shp'))
+cbsa <- cbsa %>% st_transform(crs = st_crs(proj.contig))
+tracts <- appended.tracts %>% st_transform(crs = st_crs(proj.contig)) %>%
+          mutate(GEOID = as.numeric(GEOID))
+vehicles.per.tract <- read.csv(paste0(folder.path, "vehicles_per_tract_2019.csv")) %>%
+  mutate(GEOID = stri_sub(GEOID,3), 
+         GEOID = as.numeric(GEOID)) %>% filter(!(STATEFPS %in% c(72, 2, 15)))
+#setdiff(tracts$GEOID, vehicles.per.tract$GEOID)
+
+cbsa <- cbsa %>% st_transform(crs = st_crs(proj.contig))
+tracts <- tracts %>% st_transform(crs = st_crs(proj.contig))
+tracts.match.cbsa <- st_join(tracts, cbsa, largest = TRUE)
+
+vehicles.per.tract <- left_join(vehicles.per.tract, st_drop_geometry(tracts.match.cbsa), by = c('GEOID'))
+#write_sf(tracts.match.cbsa, paste0(folder.path, 'tracts_matched_cbsa.shp'))
+write_csv(vehicles.per.tract, paste0(folder.path, 'tracts_matched_cbsa.csv'))
+```
+
+#plotting cbsas
+### geospatial data from the census
+```{r}
+ggplot(tracts.match.cbsa %>% filter((STATEFP.x==48)))+geom_sf(aes(fill=Zone_Name), alpha = 0.7)+scale_fill_manual(values=sample(Wes_colors)) +
+  theme_bw()+theme(legend.position = 'none', panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank())+geom_sf(data=cbsa%>% filter(STATE_ABB=='TX'), fill=NA, lwd=0.8)
+
+```
+
+```{r}
+vehicles.per.tract <- read_csv(paste0(folder.path, 'tracts_matched_cbsa.csv'))
+vehicles.per.cbsa <- vehicles.per.tract %>%
+  group_by(Zone_Name, Zone_ID, STATE_ABB) %>% summarise(Vehicles = sum(VEHICLES)) %>%
+  ungroup() %>% group_by(STATE_ABB) %>% 
+  mutate(percent_per_CBSA = Vehicles/sum(Vehicles)) %>% ungroup() %>% dplyr::select(-Vehicles)
+
+state_fips <- read_csv(paste0(folder.path, 'state_fips.csv'))
+Vehicle.Stock.Scenarios <- Vehicle.Stock.Scenarios %>% merge(state_fips, by.x = c('State'), by.y = c('name'))
+vehicles.per.cbsa <- vehicles.per.cbsa %>% merge(Vehicle.Stock.Scenarios, by.x = c("STATE_ABB"), by.y = c("STUSPS")) %>% mutate(BEV250 = round(BEV_count * percent_per_CBSA),
+                        PHEV50 = round(PHEV_count * percent_per_CBSA),                                                            total_cbsa_vehicles = round(vehicle_total * percent_per_CBSA)) %>%
+  dplyr::select(-BEV_count, -PHEV_count, -vehicle_total)
+
+vehicles.per.cbsa <- melt(data.table(vehicles.per.cbsa), id=c("STATE_ABB", "Zone_Name", "Zone_ID","year",
+                                                  "scenario_percent", "percent_per_CBSA", "State", "BEV_percent", "PHEV_percent", "total_EV_percent", "EV_turnover", "STATEFP", "total_cbsa_vehicles")) %>%
+  mutate(vehicle_id = variable, n_vehicles = value) %>% dplyr::select(-variable, -value)
+
+```
+
+#matching data to get percent of home access for chargers for EVI Pro
+### all single-unit vs multi-unit dwelling data came from the census originally
+```{r}
+
+percent_home_access <- read_csv(paste0(folder.path, "percent_home_access.csv"))
+
+vehicles.per.cbsa <- data.table(percent_home_access)[data.table(vehicles.per.cbsa), roll = "nearest", on = "total_EV_percent"] %>% group_by(Zone_Name, Zone_ID, STATE_ABB, scenario_percent, year, vehicle_id) %>% slice_max(order_by = total_EV_percent, n = 1) %>% ungroup() 
+
+sud_mud_ratio <- read_csv(paste0(folder.path, "msa_sud_mud_ratio.csv")) %>%
+  separate_rows(STATE_ABB,sep = "-") %>% mutate(cbsa_shortened = str_split_i(AREA_NAME, "[,-]+", 1))
+cbsa <- cbsa %>% mutate(cbsa_shortened = str_split_i(Zone_Name, "[,-]+", 1))
+
+cbsa_sud_mud_ratio <- left_join(cbsa, sud_mud_ratio, by = c("STATE_ABB", "cbsa_shortened")) %>%
+  mutate(SUD_ratio = replace_na(SUD_ratio, 75),
+         SUD_ratio = SUD_ratio/100,
+         MUD_ratio = replace_na(MUD_ratio, 25),
+         MUD_ratio = MUD_ratio/100) %>% st_drop_geometry() %>% 
+  dplyr::select(Zone_Name, Zone_ID, STATE_ABB, SUD_ratio, MUD_ratio)
+
+vehicles.per.cbsa <- vehicles.per.cbsa %>% merge(cbsa_sud_mud_ratio, by = c("STATE_ABB", "Zone_Name", "Zone_ID"))
+
+```
+#EVs per CBSA
+
+```{r}
+
+write_csv(vehicles.per.cbsa, paste0(folder.path, 'vehicles_per_cbsa_2025.csv'))
+#vehicles.per.cbsa <- read_csv(paste0(folder.path, 'vehicles_per_cbsa.csv'))
+```
+
+# home access per CBSA
+```{r}
+write_csv(st_drop_geometry(cbsa_sud_mud_ratio), paste0(folder.path, "cbsa_sud_mud_ratio.csv"))
+write_sf(cbsa_sud_mud_ratio, paste0(folder.path, "cbsa_sud_mud_ratio.shp"))
+```
+
+# Matching CBSAs to counties for temperature data
+
+```{r}
+cbsa <- read_sf(paste0(folder.path, 'NextGen_NHTS_Shapefile/NextGen_Zone_0825.shp')) %>%
+  st_transform(crs = st_crs(proj.contig)) %>% filter(!(STATEFP %in% c(2, 15)))
+counties <- read_sf(paste0(folder.path, 'tl_rd22_us_county/tl_rd22_us_county.shp')) %>%
+  st_transform(crs = st_crs(proj.contig))
+state_fips <- read_csv(paste0(folder.path, 'state_fips.csv'))
+counties <- merge(counties, state_fips, by = c('STATEFP'))
+counties.match.cbsa <- st_join(counties, cbsa, largest = TRUE)
+```
+
+```{r}
+ggplot(counties.match.cbsa %>% filter((STATEFP.x==48)))+geom_sf(aes(fill=Zone_Name), alpha = 0.7,lwd=0.7)+scale_fill_manual(values=sample(Wes_colors)) +theme_bw()+geom_sf(data=cbsa%>% filter(STATE_ABB=='TX'), fill=NA, lwd=0.9)+theme(legend.position = 'none', panel.grid = element_blank())
+```
+
+# county and seasonal EV counts to average temperature to account for efficiency
+### weather data is at the county level
+```{r}
+Temperatures.by.season <- read_csv(paste0(folder.path, 'weather_data/All_seasons_temps.csv'), show_col_types = FALSE) %>% mutate(STUSPS = map_chr(str_split(ID, "-"), 1),
+                    NAMELSAD = Name) 
+Temperatures.by.season[Temperatures.by.season$NAMELSAD == 'Dona Ana County', 8] <- 'Doña Ana County'
+temperature.efficiences <- read_csv(paste0(folder.path, 'temperature_vehicle_efficiency.csv'), show_col_types = FALSE)
+#cuts <- c(-Inf, temperature.efficiences$Temperature[-1]-diff(temperature.efficiences$Temperature)/2, Inf)
+Temperatures.by.cbsa <-left_join(Temperatures.by.season, st_drop_geometry(counties.match.cbsa), by = c('STUSPS', 'NAMELSAD')) %>% group_by(Zone_ID, Zone_Name, STATE_ABB, Season) %>%
+  summarise(Temperature = mean(Temperature)) %>%
+  drop_na() %>% ungroup() %>%
+  filter(!(STATE_ABB %in% c('AK', 'HI'))) %>%
+  group_by(STATE_ABB, Season) %>%
+  mutate(Nearest_Temperature = ifelse(is.na(Temperature), mean(Temperature), Temperature)) %>%
+  ungroup() 
+
+Temperatures.by.cbsa <- data.table(temperature.efficiences)[data.table(Temperatures.by.cbsa), roll = "nearest", on = "Temperature"] %>% group_by(Zone_Name, STATE_ABB, Temperature, Season) %>% slice_max(order_by =Efficiency, n = 1) %>% ungroup() %>% mutate(Efficiency = as.numeric(sub("%", "",Efficiency,fixed=TRUE))/100)
+  
+```
+
+
+```{r}
+
+vehicle_fleet <- vehicles.per.cbsa %>% full_join(Temperatures.by.cbsa, by = c("STATE_ABB", "Zone_Name", "Zone_ID"))
+vehicle_fleet <- vehicle_fleet %>% mutate(destination_id = Zone_ID, efficiency = Efficiency, residential_charging_access = round(SUD_ratio * sud_res_access + MUD_ratio * mud_res_access, digits = 3), 
+                                          sud_ratio = SUD_ratio, mud_ratio = MUD_ratio)
+vehicle_fleet <- vehicle_fleet %>% dplyr::select(year, scenario_percent, Season, destination_id, vehicle_id, n_vehicles, efficiency,sud_ratio,	mud_ratio,	sud_res_access,	mud_res_access, residential_charging_access)
+```
+
+# generating EVI-Pro specific formatting
+```{r}
+scenarios <- c("aeo", "Biden", "netzero", "IRALOW", "EPA")
+dir.create(paste0(folder.path, "vehicle_fleets/"), showWarnings = FALSE)
+dir.create(paste0(folder.path, "pev_res_types/"), showWarnings = FALSE)
+dir.create(paste0(folder.path, "res_access/"), showWarnings = FALSE)
+for (year_i in 2024:2050){
+  dir.create(paste0(folder.path, "vehicle_fleets/", year_i, "/"), showWarnings = FALSE)
+  dir.create(paste0(folder.path, "pev_res_types/", year_i, "/"), showWarnings = FALSE)
+  dir.create(paste0(folder.path, "res_access/", year_i, "/"), showWarnings = FALSE)
+  for (season_s in unique(vehicle_fleet$Season)){
+    for (scenario in scenarios){#scenarios){
+      vehicle_fleet_cbsa <- vehicle_fleet %>% 
+        filter(year == year_i, scenario_percent == scenario, Season == season_s) %>% 
+        dplyr::select(destination_id, vehicle_id, n_vehicles, efficiency)
+      pev_res_type_cbsa <- vehicle_fleet %>% 
+        filter(year == year_i, scenario_percent == scenario, Season == season_s) %>% 
+        dplyr::select(destination_id,	sud_ratio,	mud_ratio,	sud_res_access,	mud_res_access) %>% unique()
+      res_access_cbsa <- vehicle_fleet %>% 
+        filter(year == year_i, scenario_percent == scenario, Season == season_s) %>% 
+        dplyr::select(destination_id,	residential_charging_access) %>% unique()
+      write_csv(vehicle_fleet_cbsa, paste0(folder.path, "EVI-PRO/scenarios/full_simulation/vehicle_fleets/", year_i, "/", scenario, "_", season_s, "_vehicle_fleet.csv"))
+      write_csv(pev_res_type_cbsa,paste0(folder.path, "EVI-PRO/scenarios/full_simulation/pev_res_types/", year_i, "/", scenario, "_", season_s, "_pev_res_type.csv"))
+      write_csv(res_access_cbsa, paste0(folder.path, "EVI-PRO/scenarios/full_simulation/res_access/", year_i, "/", scenario, "_", season_s, "_res_access.csv"))
+    }
+  }
+}
+
+```
+
+```{r}
+write_csv(vehicle_fleet, paste0(folder.path, "vehicle_fleet_full_2025.csv"))
+```
+
+# email me at lily.r.hanig@gmail.com to get my version of the EVI-Pro code (to run multiple scenarios at once)
+
+
