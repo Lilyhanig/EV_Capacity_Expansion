@@ -1,0 +1,1301 @@
+---
+title: "EV_postprocessing"
+output: html_document
+date: "2024-02-20"
+---
+
+```{r}
+
+#library(plyr)
+library(dplyr)
+library(knitr)
+library(stringr)
+library(ggplot2)
+library(ggpubr)
+library(mgcv)
+library(scales)
+library(multiwayvcov)
+library(sf)
+library(rgdal)
+library(data.table)
+library(igraph)
+library(stringi)
+library(here)
+library(splitstackshape)
+library(beepr)
+library(tidyverse)
+library(zoo)
+library(splines2)
+library(Polychrome)
+library(wesanderson)
+library(hdf5r)
+library(hms)
+library(rhdf5)
+library(reshape)
+library(readxl)
+library(viridis)
+library(patchwork)
+options(dplyr.summarise.inform = FALSE)
+```
+
+```{r}
+
+folder.path <- here("Documents/Research/EV_NREL/grid_emis/")
+finished.path <- here("Documents/Research/EV_NREL/grid_emis/ReEDS-2.0/runs/finished/")
+proj.contig <- 5070
+BAs <- read_sf(paste0(folder.path, "US_PCA/US_PCA.shp")) %>% st_transform(crs = st_crs(proj.contig))
+color_chart <- read_csv(paste0(folder.path, 'color_chart_reeds.csv'))
+```
+
+```{r}
+baseline_loads <- read_csv(paste0(folder.path, "baseline_ReEDS_input.csv"))
+high_coverage_loads <- read_csv(paste0(folder.path, "high_coverage_ReEDS_input.csv"))
+mid_load_level_loads <- read_csv(paste0(folder.path, "mid_load_level_ReEDS_input.csv"))
+low_mileage_loads <- read_csv(paste0(folder.path, "low_mileage_ReEDS_input.csv"))
+load_level_loads <- read_csv(paste0(folder.path, "load_level_ReEDS_input.csv"))
+ev_percentage <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% mutate(total_EVs = vehicle_total * total_EV_percent) %>% select(-scenario_percent)
+```
+
+
+```{r}
+ggplot(baseline_loads %>% filter(season =='Fall', year == '2035', scenario == "netzero"), aes(x =hour(as.POSIXct(Time, format = "%H:%M")), y = Load/1000, fill=rb)) + geom_area() +theme_bw() +theme(legend.position = 'none')+scale_fill_manual(values=color_mix)+ylab("Load (GWh)")+xlab("Time of Day") +# annotate("text",label = "2050\n0.3", x = 1, y = 82000000)
+ylim(0, 275)
+```
+
+
+
+```{r}
+all_loads <- rbind(#load_level_loads %>% mutate(sensitivity = 'High load leveling'),
+                   baseline_loads %>% mutate(sensitivity = 'Baseline'))
+                   #high_coverage_loads %>% mutate(sensitivity = 'High coverage of\ncharging stations'),
+                #   low_mileage_loads %>% mutate(sensitivity = 'Low EV mileage'))
+                 # mid_load_level_loads %>% mutate(sensitivity = 'Moderate load leveling'))
+baseline_plotting <- all_loads %>% filter(season =='Fall', year == '2050') %>%#, scenario == 'IRALOW') %>% #
+  group_by(Time, scenario, sensitivity) %>% summarise(Load = sum(Load))
+
+```
+
+```{r}
+ggplot(baseline_plotting, aes(x =hour(as.POSIXct(Time, format = "%H:%M")), y = Load/1000, fill = scenario), alpha=0.3) +# geom_area(alpha = 0.15, position='identity', aes(fill = sensitivity)) +
+  geom_line(aes(x =hour(as.POSIXct(Time, format = "%H:%M")), y = Load/1000, color = scenario, linetype = scenario), lwd = 0.9)+
+  theme_bw() +#scale_fill_manual(values=c(values=c('#ff9999','darkslategrey', '#008080')))+
+  ylab("Load (GWh)")+xlab("Time of Day") +# annotate("text",label = "2050\n0.3", x = 1, y = 82000000)+
+ # theme(legend.position = 'none')+
+  scale_color_manual('Policy Scenario', values = c('netzero'='#b838a8',
+                                                   'EPA' = '#08457e', "Biden"= '#87cefa', 'aeo'="#C7522B", 'IRALOW' = "#E2D200"))+scale_linetype_manual('Policy Scenario', values = c('dotted','longdash','twodash','dashed','solid'))
+  #scale_color_manual('Sensitivity Case', values=c('darkslategrey', 'lightpink2', 'darkolivegreen4','turquoise4'))+ labs(color  = "Sensitivity Case", linetype = "Sensitivity Case")+ylim(0, 45)
+#), breaks = c('Baseline', 'Moderate load leveling', 'High load leveling'))+ # ))+ #
+ # values = c('Net Zero by 2050'=, "Biden's 2030 sales goal"=,'Annual Energy Outlook (2023)'=, 'IRA (ReEDS EV Load)' = )
+#"#C7522B","#b838a8", "#87cefa", "#E2D200"
+```
+
+# for plotting
+
+
+
+```{r}
+ggplot(summary_stats)+#, aes(x=year, 
+              #  y = (`all_base_load`)/1000000, #IRALOW
+               # fill = 'ReEDS EV Load'))+# geom_area(alpha = 0.3)+
+  #geom_area(aes(x = year, 
+   #                       y = (`all_base_load`- `base_ev_load`)/1000000, 
+   #                       fill = 'ReEDS load w/o EVs'))+
+ # geom_line(aes(x = year, 
+ #               y = (`all_base_load`- `base_ev_load`)/()#/1000000, 
+   #             color = 'ReEDS load without EVs'),lwd=0.8)+
+ 
+  #geom_area(aes(x=year, 
+   #                         y = (`base_ev_load`)/1000000, 
+    #                        fill='ReEDS load without EVs'))+
+  geom_line(aes(x=year, 
+                y = (`netzero`)/(`all_base_load`-`base_ev_load`+`netzero`), #/1000000, 
+                color = 'Net Zero by 2050'),lwd=0.8)+
+  geom_line(aes(x=year, 
+                y = `Biden`/(`Biden`+`all_base_load`-`base_ev_load`), #/1000000, 
+                color = "Biden's 2030 sales goal"),lwd=0.8, linetype =8)+
+  geom_line(aes(x=year, 
+                y = `EPA`/(`EPA`+`all_base_load`-`base_ev_load`), #/1000000, 
+                color = "Biden-EPA Fuel Standards"),lwd=0.8, linetype = 'longdash')+
+  theme_bw()+
+  geom_line(aes(x=year, 
+                y = (`base_ev_load`)/(`all_base_load`), #/1000000, #IRALOW
+                color = 'IRA (ReEDS EV Load)'),lwd=0.8,linetype=4)+
+  geom_line(aes(x=year, 
+                y = (`aeo`)/(`aeo`+`all_base_load`-`base_ev_load`),#/1000000, 
+              color = 'Annual Energy Outlook'),lwd=0.8,linetype = 3)+scale_x_continuous(breaks = seq(2025, 2050, 5))+ylab('Percentage of Total Load')+
+ # ylab('Electricity Load (TWh)')+
+  scale_fill_manual(' ', values =c('ReEDS load w/o EVs'="#CAE1FF", 'ReEDS EV Load' = "#E2D200"))+
+  scale_color_manual('Policy Scenario', values = c('Net Zero by 2050'='#b838a8',
+                                                   'Biden-EPA Fuel Standards' = '#08457e', "Biden's 2030 sales goal"= '#87cefa', 'Annual Energy Outlook'="#C7522B", 'IRA (ReEDS EV Load)' = "#E2D200", 'ReEDS load without EVs'="lightsteelblue1"), breaks=c('Net Zero by 2050', 'Biden-EPA Fuel Standards', "Biden's 2030 sales goal", 'IRA (ReEDS EV Load)', 'Annual Energy Outlook', 'ReEDS load without EVs'))+guides(color = guide_legend(order = 1), fill = guide_legend(show=FALSE)) + theme(legend.position = c(0.15, 0.77), text = element_text(size=14), legend.text = element_text(size=9)) +guides(color = guide_legend(order = 1), fill = 'none')+
+  #ylim(0,8300)+ #FFE76E_
+theme(legend.text = element_text(size=10),legend.position = 'none')+scale_y_continuous(labels = scales::percent_format())
+#'aeo'= "#C7522B", 'IRALOW'='#DCE95B', 'Biden'="#87cefa", "EPA"='#08457e',"netzero"='#b838a8'
+```
+### POST ReEDS
+
+```{r}
+
+run_name <- 'PSC_baseline_Biden'
+sensitivity <- 'baseline'
+policy <- str_split_i(run_name, '_', 4)
+```
+
+```{r}
+
+emit_ref_Biden <- read_csv(paste0(finished.path, run_name, '/outputs/', 'emit_r.csv'), show_col_types = FALSE) %>% mutate(rb = r)
+
+CO2_ref_Biden <- BAs %>% full_join((emit_ref_Biden %>% filter(eall == 'CO2', t==2030)), by = c('rb')) %>% mutate(Value = replace_na(Value, 0))
+
+ggplot(CO2_ref_Biden) + geom_sf(aes(fill=Value))+theme_bw()
+
+```
+
+```{r}
+
+emit_ref_Biden <- read_csv(paste0(finished.path, run_name, '/outputs/', 'emit_r.csv'), show_col_types = FALSE) %>% mutate(rb = r)
+
+CO2_ref_Biden <- BAs %>% full_join((emit_ref_Biden %>% filter(eall == 'CO2', t==2030)), by = c('rb')) %>% mutate(Value = replace_na(Value, 0))
+
+ggplot(CO2_ref_Biden) + geom_sf(aes(fill=Value))+theme_bw()
+
+```
+# Generation and emissions by region
+
+```{r}
+
+sensitivities <- c('notc', 'baseline')#, 'low_mileage', 'high_coverage')
+gen_ref_yearly <- data.frame()
+colorlistmid <- setNames(color_chart$long_color,as.list(color_chart$mid_label))
+colorlistmid <- setNames(color_chart$mid_color,as.list(color_chart$mid_label))
+color_order_long <- c('Imports', 'Battery','Distributed Solar','Utility Solar', 'Wind-Offshore','Wind-Onshore','Geothermal' ,'Hydropower','Bio & LFG', 'Oil-Gas-Steam', 'Gas-CT',  'Gas-CC-CCS', 'Gas-CC', 'Coal-CCS','Coal', 'Nuclear')
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario),
+         b_policy = ifelse(b_policy == 'IRALOW', 'IRA', b_policy)) %>% 
+  select(-scenario_percent, -policy_scenario)
+
+b_Vehicle_Stock <- Vehicle_Stock %>% filter(policy == b_policy) %>% mutate(b_total_EV_percent = total_EV_percent) %>% select(-policy, -total_EV_percent, -vehicle_total)
+
+for (sensitivity in sensitivities){
+  b_run_name <- paste0('PSC_', sensitivity, '_', 'aeo')
+  b_gen_ref <- read_excel(paste0(finished.path, b_run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '3_Generation (TWh)') %>% group_by(year, tech) %>%  summarise(Baseline_Generation = sum(`Generation (TWh)`)) %>% mutate(B_Policy = policy,  sensitivity = sensitivity)
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    gen_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '3_Generation (TWh)') %>% group_by(year, tech) %>% summarise(Generation = sum(`Generation (TWh)`)) %>% mutate(Policy = policy, sensitivity = sensitivity) %>% merge(b_gen_ref, by =c('year', 'tech', 'sensitivity')) %>% ungroup() 
+    gen_ref_yearly <- rbind(gen_ref_yearly, gen_ref)
+  }
+}
+gen_ref_yearly <- gen_ref_yearly %>% merge(color_chart, by = c('tech')) %>% mutate(margin_gen =  Generation-Baseline_Generation) #%>% filter(margin_gen>0)
+```
+
+
+
+```{r}
+
+ggplot(gen_ref_yearly %>% filter(Policy %in%  c('aeo','IRA', 'Biden', 'EPA', 'netzero'), year %in% c(2024, 2026, 2028, 2030)), aes(x = factor(Policy, levels = c('aeo','IRA', 'Biden', 'EPA', 'netzero')), y = margin_gen, fill = factor(mid_label, levels = color_order_mid)))+geom_bar(stat = 'identity', position="stack", width = 0.9) +
+  facet_grid(sensitivity~year)+theme_bw() + scale_fill_manual('Technology', values = colorlistmid)+xlab('Policy')+ylab('Generation (TWh)')+theme(legend.position = 'bottom')+geom_hline(yintercept = 0, color = 'black', lwd= 0.3) 
+#
+```
+
+
+
+```{r}
+sensitivities <- c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc') #  #
+sensitivitiesc <- c('Baseline', 'High\nLoad Leveling','95by2050', 'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage', 'No Tax Credit\nPhaseout') #  #
+gen_ref_yearly <- data.frame()
+colorlistmid <- setNames(color_chart$long_color,as.list(color_chart$mid_label))
+color_order_long <- c('Imports', 'Battery','Distributed Solar','Utility Solar', 'Wind-Offshore','Wind-Onshore','Geothermal' ,'Pumped Hydro Storage','Hydropower','Bio & LFG', 'Oil-Gas-Steam', 'Gas-CT',  'Gas-CC-CCS', 'Gas-CC', 'Coal-CCS','Coal', 'Nuclear')
+
+for (sensitivity in sensitivities){
+  p <- 0
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    gen_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '3_Generation (TWh)') %>% group_by(year, tech) %>% summarise(Generation = sum(`Generation (TWh)`)) %>% mutate(Policy = policy, sensitivity = sensitivity, value = p)
+    gen_ref_yearly <- rbind(gen_ref_yearly, gen_ref)
+    p <- p + 1
+  }
+}
+gen_ref_yearly <- gen_ref_yearly %>% merge(color_chart, by = c('tech')) %>%mutate(
+             sensitivity=gsub("_", " ", sensitivity),
+             sensitivity=gsub("oN", "o N", sensitivity),
+             sensitivity=gsub(" No", "\nNo", sensitivity),
+             sensitivity=str_to_title(sensitivity),
+             sensitivity = gsub("Load Level", "High\nLoad Leveling", sensitivity),
+             sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", sensitivity))
+# 'No Tax Credit\nPhaseout')
+gen_ref_plotting <- gen_ref_yearly %>% filter(year >2023, sensitivity %in% c('Baseline')) %>% group_by(year, Policy, sensitivity, mid_label) %>% summarise(Generation = sum(Generation))
+ggplot(gen_ref_plotting, aes(x = year, y = Generation, fill = factor(mid_label, levels = color_order_mid)))+geom_area(position = 'stack',stat='identity') +
+  facet_grid(~ factor(Policy, levels = c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')))+theme_bw() + scale_fill_manual('Technology', values = colorlistmid)+xlab('Policy')+ylab('Generation (TWh)')+theme(legend.position = 'none', axis.ticks.x = element_blank()) #factor(sensitivity, levels=sensitivitiesc) 
+ggsave(paste0(folder.path, 'gen_stacked.png'),dpi = 300, width = 5.2, height = 1.7)
+
+```
+
+
+```{r}
+
+sensitivities <- c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'low_mileage') #  # 'high_coverage',
+sensitivitiesc <- c("No Tax Credit\nPhaseout",'95by2050', 'Baseline', 'High\nLoad Leveling', 'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage') #  #
+gen_ref_yearly <- data.frame()
+colorlistmid <- setNames(color_chart$long_color,as.list(color_chart$mid_label))
+color_order_long <- c('Imports', 'Battery','Distributed Solar','Utility Solar', 'Wind-Offshore','Wind-Onshore','Geothermal' ,'Pumped Hydro Storage','Hydropower','Bio & LFG', 'Oil-Gas-Steam', 'Gas-CT',  'Gas-CC-CCS', 'Gas-CC', 'Coal-CCS','Coal', 'Nuclear')
+
+for (sensitivity in sensitivities){
+  b_policy <- 'IRA'
+  b_run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+  b_gen_ref <- read_excel(paste0(finished.path, b_run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '3_Generation (TWh)') %>% group_by(year, tech) %>%  summarise(Baseline_Generation = sum(`Generation (TWh)`)) %>% mutate(B_Policy = b_policy,  sensitivity = sensitivity)
+  for (policy in c('aeo','IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    gen_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '3_Generation (TWh)') %>% group_by(year, tech) %>% summarise(Generation = sum(`Generation (TWh)`)) %>% mutate(Policy = policy, sensitivity = sensitivity) %>% merge(b_gen_ref, by =c('year', 'tech', 'sensitivity'))
+    gen_ref_yearly <- rbind(gen_ref_yearly, gen_ref)
+  }
+}
+gen_ref_yearly <- gen_ref_yearly %>% merge(color_chart, by = c('tech')) %>% mutate(
+             margin_gen =  Generation-Baseline_Generation,
+             sensitivity=gsub("_", " ", sensitivity),
+             sensitivity=gsub("oN", "o N", sensitivity),
+             sensitivity=gsub(" No", "\nNo", sensitivity),
+             sensitivity=str_to_title(sensitivity),
+             sensitivity = gsub("Load Level", "High\nLoad Leveling", sensitivity),
+             sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", sensitivity),
+             Policy = gsub('aeo', 'AEO (2023)', Policy),
+             Policy = gsub('netzero', 'Net Zero', Policy),
+             Policy = gsub('Biden', 'Biden (2021)', Policy),
+             Policy = gsub('EPA', 'EPA (2024)', Policy)) #%>% filter(margin_gen>0)
+
+gen_ref_plotting <- gen_ref_yearly %>% filter(year >2023) %>% group_by(year, Policy, sensitivity, mid_label) %>% summarise(margin_gen = sum(margin_gen), Generation = sum(Generation))
+ggplot(gen_ref_plotting %>% filter(Policy %in%  c('AEO (2023)','IRA', 'Biden (2021)', 'EPA (2024)', 'Net Zero'), year >2023), aes(x = year, y = Generation, fill = factor(mid_label, levels = color_order_mid)))+geom_area(position="stack") + # margin
+  facet_grid(factor(sensitivity, levels = sensitivitiesc)~factor(Policy, levels = c('AEO (2023)','IRA', 'Biden (2021)', 'EPA (2024)', 'Net Zero')))+theme_bw() + scale_fill_manual('Technology', values = colorlistmid)+xlab('Policy')+ylab('Generation (TWh)')+theme(legend.position = 'none', plot.margin = margin(5, 20, 5, 5))+geom_hline(yintercept = 0, color = 'black', lwd= 0.3) 
+ggsave(paste0(folder.path, 'gen_margin_stacked.png'),dpi = 300, width = 6, height = 9.5)
+```
+# CAPACITY
+```{r}
+sensitivities <- c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'low_mileage', 'notc') #  #  'high_coverage',
+sensitivitiesc <- c( 'Baseline', 'High\nLoad Leveling', '95by2050', 'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage', "No Tax Credit\nPhaseout") #  #
+cap_ref_yearly <- data.frame()
+colorlistmid <- setNames(color_chart$long_color,as.list(color_chart$mid_label))
+color_order_long <- c('Imports', 'Battery','Distributed Solar','Utility Solar', 'Wind-Offshore','Wind-Onshore','Geothermal' ,'Pumped Hydro Storage', 'Hydropower','Bio & LFG', 'Oil-Gas-Steam', 'Gas-CT',  'Gas-CC-CCS', 'Gas-CC', 'Coal-CCS','Coal', 'Nuclear')
+color_order_mid <- c('Imports','Battery', 'Solar', 'Wind-Offshore', 'Wind-Onshore', 'Geothermal','Pumped Hydro Storage', 'Hydropower', 'Biopower', 'Oil-Gas-Steam','Gas-CCS', 'Gas','Coal-CCS','Coal',  'Nuclear')
+
+
+for (sensitivity in sensitivities){
+  p <- 0
+  for (policy in c('aeo','IRA','Biden','EPA','netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    cap_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>% summarise(Capacity = sum(`Capacity (GW)`)) %>% mutate(Policy = policy, sensitivity = sensitivity)
+    cap_ref_yearly <- rbind(cap_ref_yearly, cap_ref)
+    p <- p + 1
+  }
+}
+cap_ref_yearly <- cap_ref_yearly %>% merge(color_chart, by = c('tech'))%>% mutate(
+             sensitivity=gsub("_", " ", sensitivity),
+             sensitivity=gsub("oN", "o N", sensitivity),
+             sensitivity=gsub(" No", "\nNo", sensitivity),
+             sensitivity=str_to_title(sensitivity),
+             sensitivity = gsub("Load Level", "High\nLoad Leveling", sensitivity),
+             sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", sensitivity),
+             Policy = gsub('aeo', 'AEO (2023)', Policy),
+             Policy = gsub('netzero', 'Net Zero', Policy),
+             Policy = gsub('Biden', 'Biden (2021)', Policy),
+             Policy = gsub('EPA', 'EPA (2024)', Policy)) 
+
+cap_ref_plotting <- cap_ref_yearly %>% filter(year >2023) %>% group_by(year, Policy, sensitivity, mid_label) %>% summarise(Capacity = sum(Capacity))%>%ungroup()
+ggplot(cap_ref_plotting, aes(x = year, y = Capacity, fill = factor(mid_label, levels = color_order_mid)))+geom_area(position="stack") +
+  facet_grid(factor(sensitivity, levels = sensitivitiesc)~factor(Policy, levels = c('AEO (2023)','IRA', 'Biden (2021)', 'EPA (2024)', 'Net Zero')))+theme_bw() + scale_fill_manual('Technology', values = colorlistmid)+xlab('Policy')+ylab('Capacity (GW)')+theme(legend.position = 'none')+geom_hline(yintercept = 0, color = 'black', lwd= 0.3) + theme(plot.margin = margin(5, 20, 5, 5))
+ggsave(paste0(folder.path, 'cap_stacked_baseline.png'),dpi = 300, width = 6, height = 9.5)
+
+#ggplot(cap_ref_yearly %>% filter(year %in% c(2024, 2030, 2040, 2050)), aes(x = reorder(Policy, value), y = Capacity, fill = factor(mid_label, levels = color_order_mid)))+geom_bar(stat = 'identity', position="stack", width = 0.9) +
+#  facet_grid(factor(sensitivity, levels = sensitivities) ~ year)+theme_bw() + scale_fill_manual('Technology', values = colorlistmid)+xlab('Policy')+ylab('Capacity (GW)')+theme(legend.position = 'bottom')
+
+
+```
+
+# CA
+```{r}
+
+sensitivities <- c('baseline') #'load_level', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage') #  #
+sensitivitiesc <- c('Baseline',"No Tax\nCredit Phaseout",'95by2050','High\nLoad Leveling',  'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage') #  #
+cap_ref_yearly <- data.frame()
+colorlistmid <- setNames(color_chart$long_color,as.list(color_chart$mid_label))
+color_order_long <- c('Imports', 'Battery','Distributed Solar','Utility Solar', 'Wind-Offshore','Wind-Onshore','Geothermal' ,'Pumped Hydro Storage','Hydropower','Bio & LFG', 'Oil-Gas-Steam', 'Gas-CT',  'Gas-CC-CCS', 'Gas-CC', 'Coal-CCS','Coal', 'Nuclear')
+
+for (sensitivity in sensitivities){
+  b_policy <- 'IRA'
+  b_run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+  b_cap_ref <- read_excel(paste0(finished.path, b_run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>%  summarise(Baseline_Capacity = sum(`Capacity (GW)`)) %>% mutate(B_Policy = policy,  sensitivity = sensitivity)
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    cap_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>% summarise(Capacity = sum(`Capacity (GW)`)) %>% mutate(Policy = policy, sensitivity = sensitivity) %>% merge(b_cap_ref, by =c('year', 'tech', 'sensitivity'))
+    cap_ref_yearly <- rbind(cap_ref_yearly, cap_ref)
+  }
+}
+cap_ref_yearly <- cap_ref_yearly %>% merge(color_chart, by = c('tech')) %>% mutate(
+  margin_cap =  Capacity-Baseline_Capacity,
+  sensitivity=gsub("_", " ", sensitivity),
+             sensitivity=gsub("oN", "o N", sensitivity),
+             sensitivity=gsub(" No", "\nNo", sensitivity),
+             sensitivity=str_to_title(sensitivity),
+             sensitivity = gsub("Load Level", "High\nLoad Leveling", sensitivity),
+             sensitivity = gsub("Notc", "No Tax\nCredit Phaseout", sensitivity),
+             Policy = gsub('aeo', 'AEO (2023)', Policy),
+             Policy = gsub('netzero', 'Net Zero', Policy),
+             Policy = gsub('Biden', 'Biden (2021)', Policy),
+             Policy = gsub('EPA', 'EPA (2024)', Policy))
+ #%>% filter(margin_gen>0)
+
+
+cap_ref_plotting <- cap_ref_yearly %>% filter(year >2023) %>% group_by(year, Policy, sensitivity, mid_label) %>% summarise(margin_cap = sum(margin_cap), Capacity = sum(Capacity))%>%ungroup()
+ggplot(cap_ref_plotting, aes(x = year, y = margin_cap, fill = factor(mid_label, levels = color_order_mid)))+geom_area(position="stack") +
+  facet_grid(~factor(Policy, levels = c('AEO (2023)','IRA', 'Biden (2021)', 'EPA (2024)', 'Net Zero')))+theme_bw() + scale_fill_manual('Technology', values = colorlistmid)+xlab('Policy')+ylab('Capacity (GW)')+theme(legend.position = 'none')+geom_hline(yintercept = 0, color = 'black', lwd= 0.3) + theme(plot.margin = margin(5, 20, 5, 5))
+#factor(sensitivity, levels=sensitivitiesc)
+ggsave(paste0(folder.path, 'cap_stacked_marg.png'),dpi = 300, width = 5.5, height = 1.7)
+```
+
+```{r}
+sensitivities <-c('baseline','95by2050','100by2035','notc', 'baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc') #  #
+sensitivitiesc <- c('Baseline', 'High\nLoad Leveling', '95by2050', 'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage', "No Tax Credit\nPhaseout") #  #
+gen_ref_yearly <- data.frame()
+colorlistshort <- setNames(color_chart$short_color,as.list(color_chart$shorter_label))
+label_order <- c( 'Fossil Fuels','Solar', 'Wind', 'Nuclear')
+
+for (sensitivity in sensitivities){
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    gen_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '3_Generation (TWh)') %>% group_by(year, tech) %>% summarise(Generation = sum(`Generation (TWh)`)) %>% 
+      ungroup() %>% 
+      mutate(Policy = policy,
+             Sensitivity=gsub("_", " ", sensitivity),
+             Sensitivity=gsub("oN", "o N", Sensitivity),
+             Sensitivity=gsub(" No", "\nNo", Sensitivity),
+             Sensitivity=str_to_title(Sensitivity),
+             Sensitivity = gsub("Load Level", "High\nLoad Leveling", Sensitivity),
+             Sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", Sensitivity),
+             Policy = gsub('netzero', 'Net Zero', Policy),
+             Policy = gsub('Biden', 'Biden (2021)', Policy),
+             Policy = gsub('EPA', 'EPA (2024)', Policy),
+             Policy = gsub('aeo', 'AEO (2023)', Policy))
+    gen_ref_yearly <- rbind(gen_ref_yearly, gen_ref)
+  }
+}
+#ev_percentage$Policy <- ev_percentage$policy_scenario
+gen_ref_yearly <- gen_ref_yearly %>% merge(color_chart, by = c('tech')) %>% group_by(year, shorter_label, Policy, Sensitivity) %>% summarise(Generation = sum(Generation)) %>% ungroup() %>% filter(!(shorter_label %in% c('Other', 'Other Renewables', 'Storage')), year >2023)
+
+# 
+ggplot(gen_ref_yearly, aes(x = year, y = Generation, color = factor(Policy, levels = c('AEO (2023)', 'IRA', 'Biden (2021)', 'EPA (2024)', 'Net Zero'))))+geom_line(lwd=0.8) +
+  facet_grid(factor(Sensitivity, levels = sensitivitiesc) ~ factor(shorter_label, levels = label_order))+theme_bw()+scale_x_continuous(breaks = seq(2025, 2050, 10)) + scale_color_manual('Policy', values=c("AEO (2023)"="#C7522B", "Biden (2021)"="#87cefa", "IRA" = "#E2D200", "EPA (2024)" = '#08457e', "Net Zero"= "#b838a8"))+ylab('Generation (TWh)')+theme(legend.position = 'none', axis.ticks.x = element_blank())
+ggsave(paste0(folder.path, 'tech_gen_lines_baseline.png'),dpi = 300, width = 5.5, height = 10)
+
+
+```
+
+
+
+### CAPACITY LINE GRAPH
+```{r}
+sensitivities <- c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'low_mileage', 'high_coverage', 'notc') #  #
+sensitivitiesc <- c( 'Baseline','High\nLoad Leveling', '95by2050', 'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage', "No Tax Credit\nPhaseout") #  # ,
+cap_ref_yearly <- data.frame()
+colorlistshort <- setNames(color_chart$short_color,as.list(color_chart$shorter_label))
+label_order <- c( 'Fossil Fuels','Solar', 'Wind', 'Storage')
+
+for (sensitivity in sensitivities){
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    cap_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>% summarise(Capacity = sum(`Capacity (GW)`)) %>% 
+      ungroup() %>% 
+      mutate(Policy = policy,
+             Sensitivity=gsub("_", " ", sensitivity),
+             Sensitivity=gsub("oN", "o N", Sensitivity),
+             Sensitivity=gsub(" No", "\nNo", Sensitivity),
+             Sensitivity=str_to_title(Sensitivity),
+             Sensitivity = gsub("Load Level", "High\nLoad Leveling", Sensitivity),
+             Sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", Sensitivity))
+    cap_ref_yearly <- rbind(cap_ref_yearly, cap_ref)
+  }
+}
+
+cap_ref_yearly <- cap_ref_yearly %>% merge(color_chart, by = c('tech')) %>% group_by(year, shorter_label, Policy, Sensitivity) %>% summarise(Capacity = sum(Capacity)) %>% ungroup() %>% filter(!(shorter_label %in% c('Other', 'Other Renewables', 'Nuclear')), year >2023)
+
+ggplot(cap_ref_yearly, aes(x = year, y = Capacity, color = Policy))+geom_line(lwd=0.6) +
+  facet_grid(factor(Sensitivity, levels = sensitivitiesc)~ factor(shorter_label, levels = label_order),scales='free_y')+theme_bw()+scale_x_continuous(breaks = seq(2025, 2050, 10)) + scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "EPA" = '#08457e',"IRA" = "#E2D200", "netzero"= "#b838a8"))+ylab('Capacity (GW)') + theme(axis.ticks.x = element_blank(), legend.position = 'none') #factor(Sensitivity, levels = sensitivitiesc) 
+ggsave(paste0(folder.path, 'tech_cap_lines_1.png'),dpi = 300, width = 5.5, height = 10)
+
+```
+
+```{r}
+
+sensitivities <- c('baseline') # 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc') #  #
+sensitivitiesc <- c('95by2050', 'Baseline', 'High\nLoad Leveling', 'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage', "No Tax Credit\nPhaseout") #  #
+cap_ref_yearly <- data.frame()
+colorlistshort <- setNames(color_chart$short_color,as.list(color_chart$shorter_label))
+label_order <- c( 'Fossil Fuels','Solar', 'Wind', 'Storage')
+
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario),
+         B_Policy = ifelse(B_Policy == 'IRALOW', 'IRA', b_policy)) %>% 
+  select(-scenario_percent, -policy_scenario)
+b_Vehicle_Stock <- Vehicle_Stock %>% filter(Policy == B_Policy) %>% mutate(b_total_EV_percent = total_EV_percent) %>% select(-Policy, -total_EV_percent, -vehicle_total)
+
+for (sensitivity in sensitivities){
+  b_run_name <- paste0('PSC_', sensitivity, '_', B_Policy)
+  b_cap_ref <- read_excel(paste0(finished.path, b_run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>% summarise(Baseline_Capacity = sum(`Capacity (GW)`)) %>% mutate(B_Policy = policy,  sensitivity = sensitivity)
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    cap_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>% summarise(Capacity = sum(`Capacity (GW)`))  %>%
+      mutate(Policy=policy, sensitivity=sensitivity) %>% merge(b_cap_ref, by =c('year', 'tech', 'sensitivity')) 
+    cap_ref_yearly <- rbind(cap_ref_yearly, cap_ref)
+  }
+}
+
+cap_ref_yearly <- cap_ref_yearly %>% merge(color_chart, by = c('tech')) %>%
+  merge(Vehicle_Stock, by = c('year', 'Policy')) %>%
+   merge(b_Vehicle_Stock, by = c('year')) %>% 
+  group_by(year, shorter_label, Policy, sensitivity) %>% summarise(Capacity = sum(Capacity), 
+                                   margin_cap = sum(Capacity) - sum(Baseline_Capacity),
+                                   displaced_vehicles = mean(vehicle_total) * (mean(total_EV_percent) - mean(b_total_EV_percent))) %>% ungroup() %>% filter(!(shorter_label %in% c('Other', 'Other Renewables', 'Nuclear')), year >2023) %>%
+   mutate(Sensitivity=gsub("_", " ", sensitivity),
+          Sensitivity=gsub("oN", "o N", Sensitivity),
+          Sensitivity=gsub(" No", "\nNo", Sensitivity),
+          Sensitivity=str_to_title(Sensitivity),
+          Sensitivity = gsub("Load Level", "High\nLoad Leveling", Sensitivity),
+          Sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", Sensitivity))
+
+ggplot(cap_ref_yearly, aes(x = year, y = margin_cap*1000000/displaced_vehicles, color = Policy))+geom_hline(yintercept=0,color='#E2D200',lwd=0.8)+
+  geom_line(lwd=0.6) +
+  facet_grid( ~ factor(shorter_label, levels = label_order),scales='free_y')+theme_bw()+scale_x_continuous(breaks = seq(2025, 2050, 10)) + scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "EPA" = '#08457e', "IRA" = "#E2D200", "netzero"= "#b838a8"))+ylab('Capacity (GW)') + theme(legend.position = 'bottom') #factor(Sensitivity, levels = sensitivitiesc)
+ggsave(paste0(folder.path, 'tech_cap_lines_marg_baseline.png'),dpi = 300, width = 4, height = 1.7)
+
+```
+
+
+```{r}
+B_Policy <- 'IRA'
+sensitivities <- c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage') #  #
+sensitivitiesc <- c('High\nLoad Leveling', '95by2050','Baseline', 'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage', 'No Tax Credit\nPhaseout') 
+cap_ref_yearly <- data.frame()
+colorlistmid <- setNames(color_chart$mid_color,as.list(color_chart$mid_label))
+color_order_long <- c('Imports', 'Battery','Distributed Solar','Utility Solar', 'Wind-Offshore','Wind-Onshore','Geothermal' ,'Hydropower','Bio & LFG', 'Oil-Gas-Steam', 'Gas-CT',  'Gas-CC-CCS', 'Gas-CC', 'Coal-CCS','Coal', 'Nuclear')
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv'), show_col_types = FALSE) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario),
+         B_Policy = ifelse(B_Policy == 'IRALOW', 'IRA', b_policy)) %>% 
+  select(-scenario_percent, -policy_scenario)
+label_order <- c( 'Fossil Fuels','Solar', 'Wind', 'Storage')
+b_Vehicle_Stock <- Vehicle_Stock %>% filter(Policy == B_Policy) %>% mutate(b_total_EV_percent = total_EV_percent) %>% select(-Policy, -total_EV_percent, -vehicle_total)
+
+for (sensitivity in sensitivities){
+  b_run_name <- paste0('PSC_', sensitivity, '_', B_Policy)
+  b_cap_ref <- read_excel(paste0(finished.path, b_run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>% summarise(Baseline_Capacity = sum(`Capacity (GW)`)) %>% mutate(B_Policy = policy,  sensitivity = sensitivity)
+  for (policyy in c('IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policyy)
+    cap_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>% summarise(Capacity = sum(`Capacity (GW)`)) %>% 
+      mutate(Policy = policy, sensitivity = sensitivity) %>%
+    cap_ref_yearly <- rbind(cap_ref_yearly, cap_ref)
+  }
+}
+
+cap_ref_yearly <- cap_ref_yearly %>% merge(b_cap_ref, by =c('year', 'tech', 'sensitivity')) %>%
+    merge(Vehicle_Stock, by = c('year', 'Policy')) %>%
+    merge(b_Vehicle_Stock, by = c('year')) %>% 
+  merge(color_chart, by = c('tech')) %>% group_by(year, shorter_label, Policy, sensitivity) %>% summarise(Capacity = sum(Capacity), Baseline =sum(Baseline_Capacity), displaced_vehicles = mean(vehicle_total) * (mean(total_EV_percent) - mean(b_total_EV_percent))) %>% ungroup() %>%
+  mutate(Sensitivity=gsub("_", " ", sensitivity),
+             Sensitivity=gsub("oN", "o N", Sensitivity),
+             Sensitivity=gsub(" No", "\nNo", Sensitivity),
+             Sensitivity=str_to_title(Sensitivity),
+             Sensitivity = gsub("Load Level", "High\nLoad Leveling", Sensitivity),
+             Sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", Sensitivity))
+                                                                                                          #EV_percent = mean(total_EV_percent) - mean(b_total_EV_percent) %>% ungroup() %>% filter(!(shorter_label %in% c('Other', 'Nuclear', 'Other Renewables')), year >2023)
+
+ggplot(cap_ref_yearly %>% filter(sensitivity %in% c('Baseline'), year == 2050))+geom_area(aes(x = year, y = Capacity*1000000/displaced_vehicles, color = Policy), lwd=0.8) +
+  facet_grid(factor(sensitivity, levels = sensitivitiesc) ~ factor(shorter_label, levels = label_order))+
+  theme_bw()+scale_x_continuous(limits = c(0, 1)) + scale_x_continuous(breaks = seq(2025, 2050, 10)) + scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8"))+ylab('Incremental Capacity per vehicle (kW)')
+#ggsave(paste0(folder.path, 'change_cap_lines.png'),dpi = 300, width = 6, height = 8)
+
+```
+# GEN per VEHICLE
+```{r}
+B_Policy <- 'IRA'
+sensitivities <- c('baseline') #'95by2050') #'load_level') #'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc') #  #
+sensitivitiesc <- c('No Tax Credit\nPhaseout','High\nLoad Leveling','95by2050', 'Baseline',  'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage') 
+gen_ref_yearly <- data.frame()
+colorlistmid <- setNames(color_chart$long_color,as.list(color_chart$mid_label))
+color_order_long <- c('Imports', 'Battery','Distributed Solar','Utility Solar', 'Wind-Offshore','Wind-Onshore','Geothermal' ,'Hydropower','Bio & LFG', 'Oil-Gas-Steam', 'Gas-CT',  'Gas-CC-CCS', 'Gas-CC', 'Coal-CCS','Coal', 'Nuclear')
+label_order <- c( 'Fossil Fuels','Solar', 'Wind', 'Nuclear')
+
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario),
+         B_Policy = ifelse(B_Policy == 'IRALOW', 'IRA', b_policy)) %>% 
+  select(-scenario_percent, -policy_scenario)
+
+b_Vehicle_Stock <- Vehicle_Stock %>% filter(Policy == B_Policy) %>% mutate(b_total_EV_percent = total_EV_percent) %>% select(-Policy, -total_EV_percent, -vehicle_total)
+
+for (sensitivity in sensitivities){
+  b_run_name <- paste0('PSC_', sensitivity, '_', B_Policy)
+  b_gen_ref <- read_excel(paste0(finished.path, b_run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '3_Generation (TWh)') %>% group_by(year, tech) %>% summarise(Baseline_Generation = sum(`Generation (TWh)`)) %>% mutate(B_Policy = policy,  sensitivity = sensitivity)
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    gen_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '3_Generation (TWh)') %>% group_by(year, tech) %>% summarise(Generation = sum(`Generation (TWh)`)) %>% mutate(Policy = policy, sensitivity = sensitivity) %>% merge(b_gen_ref, by =c('year', 'tech', 'sensitivity')) 
+    gen_ref_yearly <- rbind(gen_ref_yearly, gen_ref)
+  }
+}
+
+gen_ref_yearly <- gen_ref_yearly %>% merge(color_chart, by = c('tech')) %>%
+    merge(Vehicle_Stock, by = c('year', 'Policy')) %>%
+    merge(b_Vehicle_Stock, by = c('year')) %>% group_by(year, shorter_label, Policy, sensitivity) %>% summarise(Generation = sum(Generation), margin_gen = sum(Generation)-sum(Baseline_Generation), displaced_vehicles = mean(vehicle_total) * abs(mean(total_EV_percent) - mean(b_total_EV_percent))) %>% ungroup() %>% mutate(
+      sensitivity = gsub("_", " ", sensitivity),
+      sensitivity = gsub("oN", "o N", sensitivity),
+      sensitivity = gsub(" No", "\nNo", sensitivity),
+      sensitivity = str_to_title(sensitivity),
+      sensitivity = gsub("Load Level", "High\nLoad Leveling", sensitivity),
+      sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", sensitivity),
+    ) %>%filter(!(shorter_label %in% c('Other', 'Storage', 'Other Renewables')), year >2023)
+# 'No Tax Credit\nPhaseout',
+#factor(sensitivity, levels = sensitivitiesc)
+ggplot(gen_ref_yearly %>% filter(sensitivity%in%c('Baseline')))+geom_hline(yintercept=0,color='#E2D200',lwd=0.8)+
+  geom_line(aes(x = year, y = margin_gen*1000000/displaced_vehicles, color = Policy), lwd=0.8) +
+ # geom_line(data=gen_ref_yearly %>% filter(sensitivity%in%c('Baseline'), Policy=='aeo'), aes(x = year, y = -margin_gen*1000000/displaced_vehicles, color = Policy), lwd=0.8) +
+  facet_grid( ~ factor(shorter_label, levels = label_order), scales="free_y")+theme_bw()+scale_x_continuous(breaks = seq(2025, 2050, 10)) + scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8"))+ylab('Generation (TWh)')+theme(legend.position = 'none', plot.margin = margin(5, 20, 5, 5))
+ggsave(paste0(folder.path, 'gen_lines_veh.png'),dpi = 300, width = 5.5,height = 2)
+
+```
+
+```{r}
+B_Policy <- 'IRA'
+sensitivities <- c('baseline') #'95by2050') #'load_level') #'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc') #  #
+sensitivitiesc <- c('No Tax Credit\nPhaseout','High\nLoad Leveling','95by2050', 'Baseline',  'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage') 
+cap_ref_yearly <- data.frame()
+colorlistmid <- setNames(color_chart$long_color,as.list(color_chart$mid_label))
+color_order_long <- c('Imports', 'Battery','Distributed Solar','Utility Solar', 'Wind-Offshore','Wind-Onshore','Geothermal' ,'Hydropower','Bio & LFG', 'Oil-Gas-Steam', 'Gas-CT',  'Gas-CC-CCS', 'Gas-CC', 'Coal-CCS','Coal', 'Nuclear')
+label_order <- c( 'Fossil Fuels','Solar', 'Wind', 'Storage')
+
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario),
+         B_Policy = ifelse(B_Policy == 'IRALOW', 'IRA', b_policy)) %>% 
+  select(-scenario_percent, -policy_scenario)
+
+b_Vehicle_Stock <- Vehicle_Stock %>% filter(Policy == B_Policy) %>% mutate(b_total_EV_percent = total_EV_percent) %>% select(-Policy, -total_EV_percent, -vehicle_total)
+
+for (sensitivity in sensitivities){
+  b_run_name <- paste0('PSC_', sensitivity, '_', B_Policy)
+  b_cap_ref <- read_excel(paste0(finished.path, b_run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>% summarise(Baseline_Capacity = sum(`Capacity (GW)`)) %>% mutate(B_Policy = policy,  sensitivity = sensitivity)
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    cap_ref <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '4_Capacity (GW)') %>% group_by(year, tech) %>% summarise(Capacity = sum(`Capacity (GW)`)) %>% mutate(Policy = policy, sensitivity = sensitivity) %>% merge(b_cap_ref, by =c('year', 'tech', 'sensitivity')) 
+    cap_ref_yearly <- rbind(cap_ref_yearly, cap_ref)
+  }
+}
+
+cap_ref_yearly <- cap_ref_yearly %>% merge(color_chart, by = c('tech')) %>%
+    merge(Vehicle_Stock, by = c('year', 'Policy')) %>%
+    merge(b_Vehicle_Stock, by = c('year')) %>% group_by(year, shorter_label, Policy, sensitivity) %>% summarise(Capacity = sum(Capacity), margin_cap = sum(Capacity)-sum(Baseline_Capacity), displaced_vehicles = mean(vehicle_total) * (mean(total_EV_percent) - mean(b_total_EV_percent))) %>% ungroup() %>% mutate(
+      sensitivity = gsub("_", " ", sensitivity),
+      sensitivity = gsub("oN", "o N", sensitivity),
+      sensitivity = gsub(" No", "\nNo", sensitivity),
+      sensitivity = str_to_title(sensitivity),
+      sensitivity = gsub("Load Level", "High\nLoad Leveling", sensitivity),
+      sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", sensitivity),
+    ) %>%filter(!(shorter_label %in% c('Other', 'Nuclear', 'Other Renewables')), year >2023)
+# 'No Tax Credit\nPhaseout',
+#factor(sensitivity, levels = sensitivitiesc)
+ggplot(cap_ref_yearly %>% filter(sensitivity%in%c('Baseline'),Policy !='aeo'))+geom_hline(yintercept=0,color='#E2D200',lwd=0.8)+
+  geom_line(aes(x = year, y = margin_cap*1000000/displaced_vehicles, color = Policy), lwd=0.8) +
+  geom_line(data = cap_ref_yearly %>% filter(sensitivity=='Baseline', Policy =='aeo'), aes(x = year, y = -margin_cap*1000000/displaced_vehicles, color = Policy), lwd=0.8) +
+  facet_grid( ~ factor(shorter_label, levels = label_order), scales="free_y")+theme_bw()+scale_x_continuous(breaks = seq(2025, 2050, 10)) + scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8"))+ylab('Capacity (GW)')+theme(legend.position = 'none', plot.margin = margin(5, 20, 5, 5))
+ggsave(paste0(folder.path, 'cap_lines_veh.png'),dpi = 300, width = 5.5,height = 2)
+
+```
+
+```{r}
+sensitivities <- c('baseline') #, 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc')
+for (sensitivity in sensitivities){
+  b_policy <- 'IRA'
+  gen_ref_comparison <- data.frame()
+  colorlistmid <- setNames(color_chart$mid_color,as.list(color_chart$mid_label))
+  run_name <-  run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+  gen_ref_b <- read_csv(paste0(finished.path, run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+  colnames(gen_ref_b) <- c('tech', 'v', 'rb', 'year', 'Generation')
+  gen_ref_b <- gen_ref_b %>%  merge(color_chart, by = c('tech')) %>% group_by(mid_label, year, rb) %>% 
+    summarise(baseline_Generation = sum(Generation))
+  
+  for (policy in c('IRA', 'Biden', 'EPA','netzero')){
+      run_name <-  run_name <- paste0('PSC_', sensitivity, '_', policy)
+      gen_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+      colnames(gen_ref) <- c('tech', 'v', 'rb', 'year', 'Generation')
+      gen_ref <- gen_ref %>% group_by(year, tech, rb) %>% summarise(Generation = sum(Generation)) %>% mutate(Policy = policy)
+      gen_ref_comparison <- rbind(gen_ref_comparison, gen_ref)
+  }
+  gen_ref_comparison <- gen_ref_comparison %>% 
+    merge(color_chart, by = c('tech')) %>% group_by(mid_label, year, rb, Policy) %>% 
+    summarise(Generation = sum(Generation)) %>% 
+    ungroup() %>% merge(gen_ref_b, by = c('year', 'mid_label', 'rb'))
+  gen_ref_max <- BAs %>% merge(gen_ref_comparison, by =c('rb')) %>% 
+    mutate(diff_gen = (Generation - baseline_Generation)) %>% 
+    filter(mid_label != 'Battery') %>%
+    group_by(rb, Policy, year) %>%
+    filter(diff_gen == max(diff_gen), diff_gen> 0) %>%
+    mutate(Policy = gsub('netzero', 'Net Zero', Policy),
+           Policy = gsub('Biden', 'Biden (2021)', Policy),
+           Policy = gsub('EPA', 'EPA (2024)', Policy),
+           Policy = gsub('aeo', 'AEO (2023)', Policy))
+
+ggplot(gen_ref_max %>% filter(!(Policy %in% c('AEO (2023)', 'IRA')), year %in% c(2024, 2030, 2040, 2050))) +geom_sf(aes(fill = factor(mid_label)))+theme_bw()+ scale_fill_manual('Technology with\nthe largest increase\nin generation', values = colorlistmid)+facet_grid(factor(Policy, levels = c('IRA', 'Biden (2021)', 'EPA (2024)', 'Net Zero')) ~ year) +
+  theme(axis.ticks=element_blank(), axis.text=element_blank(), legend.text = element_text(size=6),legend.title = element_text(size=7), panel.grid.major = element_blank(),
+      panel.grid.minor = element_blank(), legend.position = 'bottom')
+  ggsave(paste0(folder.path, 'gen_maps_', sensitivity, '.png'),dpi = 300, width = 8, height = 5)
+}
+```
+
+# CAPACITY max
+
+```{r}
+sensitivities <- c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc')
+for (sensitivity in sensitivities){
+  b_policy <- 'IRA'
+  cap_ref_comparison <- data.frame()
+  run_name <-  run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+  cap_ref_b <- read_csv(paste0(finished.path, run_name, '/outputs/', 'cap_firm.csv'), show_col_types = FALSE)
+  colnames(cap_ref_b) <- c('tech', 'rb', 's', 'year', 'Capacity')
+  cap_ref_b <- cap_ref_b %>%  merge(color_chart, by = c('tech')) %>% group_by(mid_label, year, rb) %>% 
+    summarise(baseline_Capacity = sum(Capacity))
+  
+  for (policy in c('aeo','IRA', 'Biden', 'EPA', 'netzero')){
+      run_name <-  run_name <- paste0('PSC_', sensitivity, '_', policy)
+      cap_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'cap_firm.csv'), show_col_types = FALSE)
+      colnames(cap_ref) <- c('tech', 'rb', 's', 'year', 'Capacity')
+      cap_ref <- cap_ref %>% group_by(year, tech, rb) %>% summarise(Capacity = Capacity) %>% mutate(Policy = policy)
+      cap_ref_comparison <- rbind(cap_ref_comparison, cap_ref)
+  }
+  cap_ref_comparison <- cap_ref_comparison %>% 
+    merge(color_chart, by = c('tech')) %>% group_by(mid_label, year, rb, Policy) %>% 
+    summarise(Capacity = sum(Capacity)) %>% 
+    ungroup() %>% merge(cap_ref_b, by = c('year', 'mid_label', 'rb'))
+  cap_ref_max <- BAs %>% merge(cap_ref_comparison, by =c('rb')) %>% 
+    mutate(diff_cap = (Capacity - baseline_Capacity)) %>% 
+    filter(mid_label != 'Battery') %>%
+    group_by(rb, Policy, year) %>%
+    filter(diff_cap == max(diff_cap), diff_cap > 0) %>%
+    mutate(Policy = gsub('netzero', 'Net Zero', Policy),
+           Policy = gsub('Biden', 'Biden (2021)', Policy),
+           Policy = gsub('EPA', 'EPA (2024)', Policy),
+           Policy = gsub('aeo', 'AEO (2023)', Policy),
+           )
+  
+  ggplot(cap_ref_max %>% filter(!(Policy %in% c('IRA', 'AEO (2023)')), year %in% c(2024, 2030, 2040, 2050))) +geom_sf(aes(fill = factor(mid_label)))+theme_bw()+ scale_fill_manual('Technology with\nthe largest increase\nin capacity', values = colorlistmid)+facet_grid(factor(Policy, levels = c('AEO (2023)', 'Biden (2021)', 'EPA (2024)', 'Net Zero')) ~ year) +
+  theme(axis.ticks=element_blank(), axis.text=element_blank(), legend.text = element_text(size=6),legend.title = element_text(size=7), panel.grid.major = element_blank(),
+      panel.grid.minor = element_blank(), legend.position = 'bottom')
+  ggsave(paste0(folder.path, 'cap_maps_', sensitivity, '.png'),dpi = 300, width = 8, height = 5)
+}
+
+```
+
+
+```{r}
+sensitivities <- c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage')
+composite_yearly <- data.frame()
+b_policy <- 'IRA'
+b_composite_yearly <- data.frame()
+pollutant <- 'SO2' #'CO2e'
+for (sensitivity in c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage')){
+    b_run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+    
+    b_emit_ref <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'emit_r.csv'), show_col_types = FALSE) %>% mutate(rb = r) %>% filter(eall == pollutant)%>% mutate(Value = replace_na(Value, 0), Baseline_Emissions = Value, year = t) %>% select(-eall, -Value, -r, -t)
+    
+    b_gen_ref <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+    colnames(b_gen_ref) <- c('tech', 'v', 'rb', 'year', 'Generation')
+    b_gen_ref <- b_gen_ref %>% group_by(year, rb) %>% 
+  summarise(Baseline_Generation = sum(replace_na(Generation, 0)))
+
+    b_scenario_composite <- b_emit_ref %>% full_join(b_gen_ref, by = c('year', 'rb')) %>% mutate(baseline_policy = b_policy, sensitivity_scenario = sensitivity)
+    
+    b_composite_yearly <- rbind(b_composite_yearly, b_scenario_composite)
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+
+    emit_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'emit_r.csv'), show_col_types = FALSE) %>% mutate(rb = r) %>% filter(eall == pollutant)%>% mutate(Value = replace_na(Value, 0), CO2_Emissions = Value, year = t) %>% select(-eall, -Value, -r, -t)
+    
+    gen_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+colnames(gen_ref) <- c('tech', 'v', 'rb', 'year', 'Generation')
+    gen_ref <- gen_ref %>% group_by(year, rb) %>% 
+  summarise(Net_Generation = sum(replace_na(Generation, 0))) 
+
+    scenario_composite <- emit_ref %>% full_join(gen_ref, by = c('year', 'rb')) %>% mutate(policy = policy, sensitivity_scenario = sensitivity)
+    composite_yearly <- rbind(composite_yearly, scenario_composite)
+  }
+}
+composite_yearly <- composite_yearly %>% merge(b_composite_yearly, by = c('sensitivity_scenario', 'year', 'rb'))
+
+composite_yearly <- composite_yearly %>% mutate(
+         CO2_Emissions = replace_na(CO2_Emissions, 0),
+         Baseline_Emissions = replace_na(Baseline_Emissions, 0),
+         EV_Emissions = CO2_Emissions - Baseline_Emissions,
+         EV_Emis_lb = EV_Emissions * 2204.62,
+         EV_Generation = Net_Generation - Baseline_Generation,
+         EV_Gen_kWh = replace_na(EV_Generation * 1000, 1000),
+         change_Emissions_factor = (EV_Emis_lb / EV_Gen_kWh))# %>%
+#  filter(abs(EV_Generation / Baseline_Generation) > 0.001)
+  
+#ev_percentage <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv'))
+#composite_yearly <- composite_yearly %>% merge(ev_percentage, by = c('year', 'policy_scenario'))
+  
+```
+
+# National emissions and vehicle total
+```{r}
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario),
+         b_policy = ifelse(b_policy == 'IRALOW', 'IRA', b_policy)) %>% 
+  select(-scenario_percent, -policy_scenario)
+
+b_Vehicle_Stock <- Vehicle_Stock %>% filter(policy == b_policy) %>% mutate(b_total_EV_percent = total_EV_percent) %>% select(-policy, -total_EV_percent, -vehicle_total)
+
+composite_national <- composite_yearly %>% group_by(year, sensitivity_scenario, policy) %>%
+  filter(Baseline_Generation!= Net_Generation) %>%
+  summarise(Net_Generation = sum(Net_Generation), 
+            Baseline_Generation = sum(Baseline_Generation),
+            CO2_Emissions = sum(CO2_Emissions),
+            Baseline_Emissions = sum(Baseline_Emissions)) %>%
+  merge(Vehicle_Stock, by = c('year', 'policy')) %>%
+  merge(b_Vehicle_Stock, by = c('year')) %>%
+  mutate(displaced_vehicles = vehicle_total * (total_EV_percent - b_total_EV_percent),
+         ICE_efficiency = (1.03 ** (year-2023)),
+         displaced_emissions = ((displaced_vehicles - (displaced_vehicles * 0.25 * 0.5)) *11500 * (400 / 1000000) / ICE_efficiency) ,
+         EV_Emissions = CO2_Emissions - Baseline_Emissions,
+         EV_Emis_lb = EV_Emissions * 2204.62,
+         EV_Generation = Net_Generation - Baseline_Generation,
+         EV_Gen_kWh = EV_Generation * 1000,
+         change_Emissions_factor = EV_Emis_lb / EV_Gen_kWh,
+         change_Emissions_vehicle = EV_Emissions / displaced_vehicles,
+         ) %>% filter(abs(EV_Generation / Baseline_Generation) > 0.001)
+
+```
+
+```{r}
+ggplot() + 
+  geom_line(data=composite_national %>% filter(year>2022), aes(x = year, y = change_Emissions_vehicle, color = policy, linetype = factor(sensitivity_scenario, levels= sensitivities)), alpha = 0.7, lwd = 0.6)+
+  geom_line(data=composite_national %>% filter(year>2022, sensitivity_scenario=='baseline'), aes(x = year, y = change_Emissions_vehicle, color = policy), lwd = 0.9)+ scale_linetype('Sensitivity')+
+  scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "netzero"= "#b838a8"))+
+  theme_bw() #+facet_grid(~sensitivity_scenario)
+
+```
+
+```{r}
+g1 <- ggplot() + 
+  geom_line(data=composite_national %>% filter(year>2022), aes(x = year, y = displaced_emissions, color = policy), linetype = 'dashed', alpha = 0.7, lwd = 0.6)+
+  geom_line(data=composite_national %>% filter(year>2022, sensitivity_scenario=='baseline'), aes(x = year, y = EV_Emissions, color = policy), lwd = 0.9)+
+  scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200","EPA" = '#08457e', "netzero"= "#b838a8"))+
+  theme_bw() #+facet_grid(~sensitivity_scenario)
+```
+
+
+```{r}
+ggplot() + 
+ # geom_line(data=composite_national %>% filter(year>2022), aes(x = year, y = (-displaced_emissions/1000000), linetype = policy), color = 'orchid4', alpha = 0.7, lwd = 0.8)+
+  geom_line(data=composite_national %>% filter(year>2022, sensitivity_scenario=='baseline'), aes(x = year, y = (EV_Emissions/EV_Gen_kWh), color = policy,linetype = policy), lwd = 0.8)+
+  scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200","EPA" = '#08457e', "netzero"= "#b838a8"))+geom_hline('AEO', yintercept=0, color = '#C7522B')+scale_linetype('Displaced\nGasoline\nEmissions')+ ylab("Displaced CO2 Emissions per vehicle")+
+  #geom_line(data=composite_national %>% filter(year>2022), aes(x = year, y = EV_Emissions, color = policy, linetype = factor(sensitivity_scenario, levels= sensitivities)), alpha = 0.7, lwd = 0.6)+
+  theme_bw()+theme(legend.position = 'none')
+```
+
+
+```{r}
+composite_yearly_BA <- BAs %>% full_join(composite_yearly, by = c('rb'))
+ggplot(composite_yearly_BA %>% filter(sensitivity_scenario == 'baseline', year %in% c(2024, 2030, 2040, 2050))) +geom_sf(aes(fill = EV_Emissions))+theme_bw()+facet_grid(year ~ factor(policy, levels = c('IRA', 'Biden', 'EPA', 'netzero'))) +scale_fill_viridis(direction = -1, option = "B")+
+theme(axis.ticks=element_blank(), axis.text=element_blank(), legend.position = 'none')
+```
+
+
+```{r}
+composite_yearly_BA <- BAs %>% full_join(composite_yearly, by = c('rb')) %>% group_by(year, policy, sensitivity_scenario, st) %>% summarise(change_Emis = sum(EV_Emis_lb)/sum(EV_Gen_kWh), EV_Gen_kWh =sum(EV_Gen_kWh), EV_Emis_lb =sum(EV_Emis_lb))
+#composite_yearly_BA <- composite_yearly_BA %>% mutate(change_Emis = ifelse(change_Emissions_factor> 10, 10, ifelse(change_Emissions_factor < -10, -10, change_Emissions_factor)))
+ggplot(composite_yearly_BA %>% filter(sensitivity_scenario == 'baseline', policy != 'aeo', year %in% c(2024, 2030, 2040, 2050), abs(EV_Generation)/Baseline_Generation > 0.001, EV_Generation >0)) +geom_sf(aes(fill = change_Emis))+theme_bw()+facet_grid(year ~ factor(policy, levels = c('IRA', 'Biden', 'EPA', 'netzero'))) +scale_fill_gradientn(paste0(pollutant, ' Consequential Emissions (lb/kWh)'), colors=c('cadetblue4','cadetblue3', 'azure','brown1', 'brown3'))+
+theme(axis.ticks=element_blank(), axis.text=element_blank(), panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(), legend.position = 'bottom')
+```
+
+```{r}
+#composite_yearly_BA <- composite_yearly_BA %>% mutate(change_Emis = ifelse(change_Emis> 5, 5, ifelse(change_Emis < -5, -5, change_Emis)))
+ggplot(composite_yearly_BA %>% filter(sensitivity_scenario == 'baseline', year %in% c(2024, 2030, 2040, 2050))) +geom_sf(aes(fill = (CO2_Emissions * 2204.62)/(Net_Generation * 1000)))+theme_bw()+facet_grid(year ~ factor(policy, levels = c('aeo', 'IRA', 'Biden', 'EPA', 'netzero'))) +scale_fill_viridis(paste0('Carbon Intensity (lb ',pollutant, '/kWh)'),direction = -1, option = "B")+
+theme(axis.ticks=element_blank(), axis.text=element_blank(), panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(), legend.position = 'bottom')
+#ggplot(composite_yearly_BA %>% filter(sensitivity_scenario == 'baseline', year %in% c(2024, 2030, 2040, 2050))) +geom_sf(aes(fill = EV_Emis_lb/2204620000))+theme_bw()+facet_grid(year ~ factor(policy, levels = c('IRA', 'Biden', 'EPA', 'netzero'))) +scale_fill_viridis('Emissions (millions of tonnes)', limits = c(-23, 30),direction = -1, option = "B")+
+#theme(axis.ticks=element_blank(), axis.text=element_blank(), legend.position = 'bottom')
+```
+
+```{r}
+composite_yearly_BA <- BAs %>% full_join(composite_yearly, by = c('rb'))
+ggplot(composite_yearly_BA %>% filter(policy == 'netzero', sensitivity_scenario == 'baseline', year %in% c(2030, 2040, 2050))) +geom_sf(aes(fill = as.numeric(margin_emis_factor)))+theme_bw() +scale_fill_viridis(limits =c(-2, 2), option = "B")+facet_grid(~year)+
+theme(axis.ticks=element_blank(), axis.text=element_blank())
+```
+
+
+```{r}
+ggplot(composite_yearly %>% filter(year > 2023), aes(x=year, #y=CO2_Emissions/(Net_Generation*1000000),
+ y = margin_emis_factor,                                                    color=factor(policy_scenario)))+facet_grid(~factor(sensitivity_scenario, levels = c('baseline', 'load_level', '95by2050')))+geom_line()+theme_bw()+ scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8")) +ylab(('CO$_2$ Emissions per Generation (MWh)')) #Tex +theme(legend.position='none')
+
+ggplot(composite_yearly %>% filter(year > 2023), aes(x=year, y=CO2_Emissions/(Net_Generation*1000000),                                                  color=factor(policy_scenario)))+facet_grid(~factor(sensitivity_scenario, levels = c('baseline', 'load_level', '95by2050')))+geom_line()+theme_bw()+ scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8")) +ylab(('CO$_2$ Emissions per Generation (MWh)')) #Tex +theme(legend.position='none')
+
+#ggplot(composite_yearly %>% filter(year > 2023), aes(x=year, y=Net_Generation, color=factor(policy_scenario)))+geom_line()+theme_bw()+facet_grid(~sensitivity_scenario)+geom_line()+theme_bw()+theme(legend.position='none')
+
+```
+
+```{r}
+sensitivity <- "PSC_baseline_"
+composite_yearly <- data.frame()
+for (policy in c('IRA', 'Biden', 'EPA', 'netzero', 'aeo')){
+  run_name <- paste0(sensitivity, policy)
+  emissions_national_yearly <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '25_Emissions National (tonne)') %>% group_by(year, e) %>% summarise(CO2_Emissions = sum(`Emissions (tonne)`))
+
+  gen_ref_yearly <- read_excel(paste0(finished.path, run_name, '/outputs/reeds-report/', 'report.xlsx'), sheet = '3_Generation (TWh)') %>% group_by(year, tech) %>% summarise(Generation = mean(`Generation (TWh)`))
+  
+  
+  gen_composite_yearly <- rbind(composite_yearly, scenario_composite)
+}
+  
+#ev_percentage <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv'))
+#composite_yearly <- composite_yearly %>% merge(ev_percentage, by = c('year', 'policy_scenario'))
+  
+
+
+```
+
+
+```{r}
+sensitivity <- "baseline"
+b_policy <- 'IRA'
+health_ref_comparison <- data.frame()
+b_run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+cap_ref_b <- read_csv(paste0(finished.path, run_name, '/outputs/', 'cap_firm.csv'), show_col_types = FALSE)
+colnames(cap_ref_b) <- c('tech', 'rb', 's', 'year', 'Capacity')
+cap_ref_b <- cap_ref_b %>%  merge(color_chart, by = c('tech')) %>% group_by(mid_label, year, rb) %>% 
+  summarise(baseline_Capacity = sum(Capacity))
+
+for (policy in c('IRA', 'aeo', 'Biden', 'EPA', 'netzero')){
+    run_name <-  run_name <- paste0('PSC_', sensitivity, '_', policy)
+    cap_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'cap_firm.csv'), show_col_types = FALSE)
+    colnames(cap_ref) <- c('tech', 'rb', 's', 'year', 'Capacity')
+    cap_ref <- cap_ref %>% group_by(year, tech, rb) %>% summarise(Capacity = Capacity) %>% mutate(Policy = policy)
+    cap_ref_comparison <- rbind(cap_ref_comparison, cap_ref)
+}
+cap_ref_comparison <- cap_ref_comparison %>% 
+  merge(color_chart, by = c('tech')) %>% group_by(mid_label, year, rb, Policy) %>% 
+  summarise(Capacity = sum(Capacity)) %>% 
+  ungroup() %>% merge(cap_ref_b, by = c('year', 'mid_label', 'rb'))
+cap_ref_max <- BAs %>% merge(cap_ref_comparison, by =c('rb')) %>% 
+  filter(mid_label != 'Battery') %>%
+  mutate(diff_cap = (Capacity - baseline_Capacity)) %>% 
+  group_by(rb, Policy, year) %>%
+  filter(diff_cap == max(diff_cap), diff_cap > 0)
+```
+
+```{r}
+ggplot(cap_ref_max %>% filter(!(Policy %in% c('aeo')), year %in% c(2024, 2030, 2040, 2050))) +geom_sf(aes(fill = factor(mid_label)))+theme_bw()+ scale_fill_manual('Technology with the largest\n increase in capacity', values = colorlistmid)+facet_grid(year ~ factor(Policy, levels = c('IRA', 'Biden', 'EPA', 'netzero'))) +
+theme(axis.ticks=element_blank(), axis.text=element_blank(), panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(), legend.position = 'bottom')
+```
+## POLLUTANTS !!!! broken
+
+```{r}
+sensitivities <- c('baseline') #, 'load_level', '95by2050', 'NoNascent', '100by2035', #'95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc')
+health_damages <- data.frame()
+b_policy <- 'IRA'
+health_ref_comparison <- data.frame()
+b_run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario),
+         b_policy = ifelse(b_policy == 'IRALOW', 'IRA', b_policy)) %>% 
+  select(-scenario_percent, -policy_scenario)
+
+b_Vehicle_Stock <- Vehicle_Stock %>% filter(policy == b_policy) %>% mutate(b_total_EV_percent = total_EV_percent) %>% select(-policy, -total_EV_percent, -vehicle_total)
+
+for (sensitivity in sensitivities){
+   b_health_ref <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'health_damages_caused_r.csv'), show_col_types = FALSE) %>% mutate(rb = reeds_ba) 
+   b_pollutant_ref <- b_health_ref %>% group_by(rb, year, pollutant) %>% summarise(b_mid_tonnes = median(tonnes), b_mid_mortality = median(mortality), b_max_mortality = max(mortality), b_min_mortality = min(mortality), b_mid_damages = median(`damage_$`), b_min_damages = min(`damage_$`), b_max_damages = max(`damage_$`))
+   
+   b_CO2_ref <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'emit_r.csv'), show_col_types = FALSE)  %>% filter(eall == 'co2')%>% mutate(Value = replace_na(Value, 0), b_CO2_Emissions = replace_na(Value, 0), year = t) %>% select(-eall, -Value, -t)
+   
+   b_gen_ref <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+colnames(b_gen_ref) <- c('tech', 'v', 'rb', 'year', 'Generation')
+    b_gen_ref <- b_gen_ref %>% group_by(year, rb) %>% 
+  summarise(b_Net_Generation = sum(replace_na(Generation, 0))) 
+    
+  for (policy in c('Biden', 'EPA', 'netzero')){
+    run_name <- paste0('PSC_', sensitivity, '_', policy)
+    health_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'health_damages_caused_r.csv'), show_col_types = FALSE) %>% mutate(rb = reeds_ba) 
+
+    pollutant_ref <- health_ref %>% mutate(tonnes = replace_na(tonnes, 0), mortality = replace_na(mortality, 0)) %>%
+      group_by(rb, year, pollutant) %>% summarise(mid_tonnes = median(tonnes), mid_mortality = median(mortality), max_mortality = max(mortality), min_mortality = min(mortality), mid_damages = median(`damage_$`), min_damages = min(`damage_$`), max_damages = max(`damage_$`))
+    
+    CO2_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'emit_nat.csv'), show_col_types = FALSE) %>% filter(eall == 'co2')%>% mutate(Value = replace_na(Value, 0), CO2_Emissions = replace_na(Value, 0), year = t) %>% select(-eall, -Value, -t)
+    
+    gen_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+colnames(gen_ref) <- c('tech', 'v', 'rb', 'year', 'Generation')
+    gen_ref <- gen_ref %>% group_by(year) %>% 
+  summarise(Net_Generation = sum(replace_na(Generation, 0))) 
+    health_ref <- pollutant_ref %>% full_join(b_pollutant_ref, by = c('year', 'pollutant', 'rb')) %>% full_join(b_CO2_ref %>% mutate(rb=r), by = c('year', 'rb')) %>%
+     # full_join(CO2_ref, by = c('year')) %>% 
+    #  full_join(gen_ref, by = c('year')) %>%
+    #  full_join(b_gen_ref, by = c('year')) %>%
+      mutate(Policy = policy, Sensitivity = sensitivity)
+    health_damages <- rbind(health_damages, health_ref)
+  }
+}
+
+```
+
+
+```{r}
+all_options <- expand.grid(rb = unique(BAs$rb), year = seq(2010, 2050, 2), pollutant = c('SO2', 'NOX'), Policy = unique(health_damages$Policy), Sensitivity = unique(health_damages$Sensitivity))
+
+health_damages_gis <- BAs %>% full_join(all_options, by = c('rb')) %>% 
+  left_join(health_damages, by =c("year", "Policy", "Sensitivity", "pollutant", "rb")) %>%
+ # group_by(year, Policy, Sensitivity, pollutant, rb) %>%
+   mutate(#CO2_Emissions = replace_na(CO2_Emissions, 0),
+          #b_CO2_Emissions = replace_na(b_CO2_Emissions, 0),
+          #CO2_cost = CO2_Emissions * 58,
+          mid_tonnes = replace_na(mid_tonnes, 0),
+          b_mid_tonnes = replace_na(b_mid_tonnes, 0),
+          mid_mortality = replace_na(mid_mortality, 0),
+          b_mid_mortality = replace_na(b_mid_mortality, 0),
+        #  Net_Generation = replace_na(Net_Generation, 0),
+        #  b_Net_Generation = replace_na(b_Net_Generation, 0),
+          mid_damages_2024 = mid_mortality * 11300000,
+          min_damages_2024 = min_mortality * 11300000,
+          max_damages_2024 = max_mortality * 11300000,
+          #b_CO2_cost = b_CO2_Emissions * 58,
+          b_mid_damages_2024 = b_mid_mortality * 11300000,
+          b_min_damages_2024 = b_min_mortality * 11300000,
+          b_max_damages_2024 = b_max_mortality * 11300000,
+          ) %>% ungroup() 
+
+```
+
+```{r}
+
+summary_health_damages <- health_damages %>%filter(!is.na(pollutant)) %>%
+  mutate(
+    across(everything(), ~replace_na(.x, 0))
+  )%>%group_by(year, Policy, Sensitivity, pollutant) %>%
+  summarise(mid_tonnes = sum(mid_tonnes),
+            CO2_tonnes = sum(CO2_Emissions),
+        #    CO2_cost = CO2_tonnes * 58,
+            mid_mortality = sum(mid_mortality),
+            min_mortality = sum(min_mortality),
+            max_mortality = sum(max_mortality),
+            mid_damages_2024 = mid_mortality * 11300000,
+            min_damages_2024 = min_mortality * 11300000,
+            max_damages_2024 = max_mortality * 11300000,
+            mid_damages = sum(mid_damages),
+            min_damages = sum(min_damages),
+            max_damages = sum(max_damages),
+            generation = sum(Net_Generation),
+            b_mid_tonnes = sum(b_mid_tonnes),
+            b_CO2_tonnes = sum(b_CO2_Emissions),
+            b_CO2_cost = b_CO2_tonnes * 58,
+            b_mid_mortality = sum(b_mid_mortality),
+            b_min_mortality = sum(b_min_mortality),
+            b_max_mortality = sum(b_max_mortality),
+            b_mid_damages = sum(b_mid_damages),
+            b_min_damages = sum(b_min_damages),
+            b_max_damages = sum(b_max_damages),
+            b_mid_damages_2024 = b_mid_mortality * 11300000,
+            b_min_damages_2024 = b_min_mortality * 11300000,
+            b_max_damages_2024 = b_max_mortality * 11300000,
+            b_generation = sum(b_Net_Generation),
+            
+            ) %>% ungroup() # %>% mutate(policy = Policy)
+#  left_join(Vehicle_Stock, by = c('year', 'policy')) %>%
+ 
+# left_join(b_Vehicle_Stock, by = c('year', 'b_policy')) %>%
+ # mutate(displaced_vehicles = vehicle_total * (total_EV_percent - b_total_EV_percent),
+  #       extra_gen = generation - b_generation) %>% 
+
+```
+
+are we comparing the right vehicle count?? EV vs gas
+
+CO2
+```{r}
+sensitivities <- c('baseline')# c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc')
+for (sensitivity in sensitivities){
+
+emissions_conversion <- data.frame(Pollutant = c('CO2e', 'SO2', 'NOX', 'CH4'), gram_per_mile = c(400, 0, 0.07, 1.9))
+
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario)) %>% 
+  select(-scenario_percent, -policy_scenario)
+
+emis_ref <- data.frame()
+b_policy <- 'IRA'
+
+b_Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario)) %>% 
+  filter(Policy == b_policy) %>%
+  mutate(b_Policy = Policy,
+         b_vehicle_total = vehicle_total, 
+         b_EV_percent = total_EV_percent) %>%
+  select(-scenario_percent, -policy_scenario, -vehicle_total, -total_EV_percent, -Policy)
+b_gen_ref <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+colnames(b_gen_ref) <- c('tech', 'v', 'rb', 'year', 'Generation')
+    b_gen_ref <- b_gen_ref %>% group_by(year) %>% summarise(b_Generation = sum(replace_na(Generation, 0))) 
+
+for (pollutant in c('CH4')){
+    b_run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+      b_emis <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'emit_nat.csv'), show_col_types = FALSE) %>% filter(eall == pollutant)%>% mutate(Value = replace_na(Value, 0), b_CO2_Emissions = replace_na(Value, 0), year = t, B_Policy = b_policy, Pollutant = pollutant) %>% select(-eall, -Value, -t) 
+      emis_t_ref <- data.frame()
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+      run_name <- paste0('PSC_', sensitivity, '_', policy)
+      emis <- read_csv(paste0(finished.path, run_name, '/outputs/', 'emit_nat.csv'), show_col_types = FALSE) %>% filter(eall == pollutant)%>% mutate(Value = replace_na(Value, 0), CO2_Emissions = replace_na(Value, 0), year = t, Policy = policy) %>% select(-eall, -Value, -t) 
+      emis_t_ref <- rbind(emis_t_ref, emis)
+  }
+  gen_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+colnames(gen_ref) <- c('tech', 'v', 'rb', 'year', 'Generation')
+  gen_ref <- gen_ref %>% group_by(year) %>% 
+  summarise(Net_Generation = sum(replace_na(Generation, 0))) 
+  emis_t_ref <- emis_t_ref %>% merge(Vehicle_Stock, by=c('year', 'Policy')) %>%
+    merge(b_emis, by=c('year')) %>%
+    merge(b_Vehicle_Stock, by=c('year')) %>%
+    merge(emissions_conversion, by =c('Pollutant')) %>%
+    merge(gen_ref, by = c('year')) %>%
+    merge(b_gen_ref, by = c('year')) %>%
+    mutate(displaced_vehicles = vehicle_total * (total_EV_percent),
+           ICE_efficiency = (1.03 ** (year-2023)),
+           ICE_Emissions = ((displaced_vehicles + (displaced_vehicles * 0.25 * 0.5))*11500 * (gram_per_mile / 1000000) / ICE_efficiency),
+           b_vehicles = b_vehicle_total * (b_EV_percent),
+           b_ICE_Emissions = ((b_vehicles + (b_vehicles * 0.25 * 0.5))*11500 * (gram_per_mile / 1000000) / ICE_efficiency))
+  emis_ref <- rbind(emis_ref, emis_t_ref)
+}  
+k1 <- ggplot(emis_ref %>% filter(year >2022))+
+#  geom_hline(yintercept = 395, color="grey", linetype='dashed', lwd = 0.8)+ 
+  geom_line(aes(x=year, y = (CO2_Emissions*0.907/1000000), color = Policy),lwd = 0.8)+ ylim(0, NA)+
+  #facet_grid(rows =vars(Pollutant))+
+ #geom_line(aes(x=year, y = (ICE_Emissions/1000000), color = Policy),lwd = 0.8, linetype ='dotted') + 
+   theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "EPA" = '#08457e', "IRA" = "#E2D200", "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8"))+ylab("Grid Carbon Emissions\n(Million Metric Tons)")+theme(legend.position = 'none')
+k2 <- ggplot(emis_ref %>% filter(year >2022))+
+  geom_line(aes(x=year, y = (CO2_Emissions*0.907/Net_Generation), color = Policy),lwd = 0.8)+
+  #facet_grid(rows =vars(Pollutant))+
+ #geom_line(aes(x=year, y = (ICE_Emissions/1000000), color = Policy),lwd = 0.8, linetype ='dotted') + 
+   theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "EPA" = '#08457e', "IRA" = "#E2D200", "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8"))+ylab("Grid Carbon Intensity \n(Metric Tons per TWh)")+theme(legend.position = 'none')
+
+k3 <- ggplot(emis_ref %>% filter(year >2022))+
+  geom_line(aes(x=year, y = (CO2_Emissions-b_CO2_Emissions)*0.907/1000000, color = Policy),lwd = 0.8) +
+# geom_line(aes(x=year, y = (ICE_Emissions- b_ICE_Emissions)/1000000, color = Policy),lwd = 0.8, linetype ='dotted') +
+   theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa","EPA" = '#08457e', "IRA" = "#E2D200", "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200","EPA" = '#08457e', "netzero"= "#b838a8"))+ylab("Change in Carbon Emissions\n(Millions of Tons)")+theme(legend.position = 'none', plot.margin = margin(0,0,0,1, "cm"))
+
+k4 <- ggplot(emis_ref %>% filter(year >2022))+
+  geom_line(aes(x=year, y = (CO2_Emissions-b_CO2_Emissions)*0.907/(vehicle_total * abs(total_EV_percent - b_EV_percent)), color = Policy),lwd = 0.8)  + geom_hline(yintercept=0, color='#E2D200', lwd=0.8)+ 
+   theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "EPA" = '#08457e', "IRA" = "#E2D200", "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200","EPA" = '#08457e', "netzero"= "#b838a8"))+ylab("Change in Carbon Emissions\nper vehicle (metric tons/vehicle)")+theme(legend.position = 'none', plot.margin = margin(0,0,0,1, "cm"))
+# geom_line(aes(x=year, y = (ICE_Emissions- b_ICE_Emissions)/(displaced_vehicles-b_vehicles), group = Policy), linetype = 'dotted', color = 'grey30', lwd = 0.8)
+
+(k1 + k2) / (k3 + k4)
+ggsave(paste0(folder.path, pollutant, '_emissions_stacked_', sensitivity, '.png'),dpi = 300, width = 10, height = 8)
+}
+k4
+```
+comparison
+```{r}
+sensitivities <- c('baseline', 'load_level', '95by2050', 'NoNascent', '100by2035', '95by2050_NoNascent', 'high_coverage', 'low_mileage', 'notc')
+#for (sensitivity in sensitivities){
+sensitivitiesc <- c('Baseline', 'No Tax Credit\nPhaseout','High\nLoad Leveling','95by2050',  'No Nascent', '100by2035', '95by2050\nNo Nascent', 'High Coverage', 'Low Mileage') 
+emissions_conversion <- data.frame(Pollutant = c('CO2e', 'SO2', 'NOX', 'CH4'), gram_per_mile = c(400, 0, 0.07, 1.9))
+
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario)) %>% 
+  select(-scenario_percent, -policy_scenario)
+
+emis_ref <- data.frame()
+b_policy <- 'aeo'
+
+b_Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario)) %>% 
+  filter(Policy == b_policy) %>%
+  mutate(b_Policy = Policy,
+         b_vehicle_total = vehicle_total, 
+         b_EV_percent = total_EV_percent) %>%
+  select(-scenario_percent, -policy_scenario, -vehicle_total, -total_EV_percent, -Policy)
+b_gen_ref <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+colnames(b_gen_ref) <- c('tech', 'v', 'rb', 'year', 'Generation')
+    b_gen_ref <- b_gen_ref %>% group_by(year) %>% summarise(b_Generation = sum(replace_na(Generation, 0))) 
+#(pollutant in c('CO2e')
+for (sensitivity in sensitivities){
+    b_emis <- data.frame()
+    pollutant <- 'CO2e'
+    b_run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+    b_emis <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'emit_nat.csv'), show_col_types = FALSE) %>% filter(eall == pollutant)%>% mutate(Value = replace_na(Value, 0), b_CO2_Emissions = replace_na(Value, 0), year = t, B_Policy = b_policy, Pollutant = pollutant) %>% select(-eall, -Value, -t) 
+    emis_t_ref <- data.frame()
+  for (policy in c('IRA', 'Biden', 'EPA', 'netzero')){
+      run_name <- paste0('PSC_', sensitivity, '_', policy)
+      emis <- read_csv(paste0(finished.path, run_name, '/outputs/', 'emit_nat.csv'), show_col_types = FALSE) %>% filter(eall == pollutant)%>% mutate(Value = replace_na(Value, 0), CO2_Emissions = replace_na(Value, 0), year = t, Policy = policy) %>% select(-eall, -Value, -t) 
+      emis_t_ref <- rbind(emis_t_ref, emis)
+  }
+  gen_ref <- read_csv(paste0(finished.path, run_name, '/outputs/', 'gen_ivrt.csv'), show_col_types = FALSE)
+colnames(gen_ref) <- c('tech', 'v', 'rb', 'year', 'Generation')
+  gen_ref <- gen_ref %>% group_by(year) %>% 
+  summarise(Net_Generation = sum(replace_na(Generation, 0))) 
+  emis_t_ref <- emis_t_ref %>% merge(Vehicle_Stock, by=c('year', 'Policy')) %>%
+    merge(b_emis, by=c('year')) %>%
+    merge(b_Vehicle_Stock, by=c('year')) %>%
+    merge(emissions_conversion, by =c('Pollutant')) %>%
+    merge(gen_ref, by = c('year')) %>%
+    merge(b_gen_ref, by = c('year')) %>%
+    mutate(displaced_vehicles = vehicle_total * (total_EV_percent),
+           ICE_efficiency = (1.03 ** (year-2023)),
+           ICE_Emissions = ((displaced_vehicles + (displaced_vehicles * 0.25 * 0.5))*11500 * (gram_per_mile / 1000000) / ICE_efficiency),
+           b_vehicles = b_vehicle_total * (b_EV_percent),
+           b_ICE_Emissions = ((b_vehicles + (b_vehicles * 0.25 * 0.5))*11500 * (gram_per_mile / 1000000) / ICE_efficiency),
+           Sensitivity = sensitivity,
+           Sensitivity = gsub("_", " ", Sensitivity),
+           Sensitivity = gsub("oN", "o N", Sensitivity),
+           Sensitivity = gsub(" No", "\nNo", Sensitivity),
+           Sensitivity = str_to_title(Sensitivity),
+           Sensitivity = gsub("Load Level", "High\nLoad Leveling", Sensitivity),
+           Sensitivity = gsub("Notc", "No Tax Credit\nPhaseout", Sensitivity),
+           )
+  emis_ref <- rbind(emis_ref, emis_t_ref)
+}  
+
+
+emis_ref <- emis_ref %>% mutate(MEF = (CO2_Emissions-b_CO2_Emissions)*0.907*1000/(Net_Generation - b_Generation)) %>% filter(abs(Net_Generation-b_Generation)/b_Generation >= 0.005)
+ggplot(emis_ref %>% filter(year >2024))+
+  geom_line(aes(x=year, y = MEF, linetype = factor(Sensitivity, levels=sensitivitiesc),color=Policy),lwd = 0.4, alpha = 0.5)  + geom_hline(yintercept=0, color='#C7522B', lwd=0.8)+ geom_line(data =emis_ref %>% filter(year >2024, Sensitivity == 'Baseline'), aes(x=year, y = (CO2_Emissions-b_CO2_Emissions)*0.907*1000/((Net_Generation - b_Generation)), color = Policy), lwd = 0.8,linetype = 'solid') +theme_bw()+labs(linetype = 'Sensitivity')+
+   theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "EPA" = '#08457e', "IRA" = "#E2D200", "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200","EPA" = '#08457e', "netzero"= "#b838a8"))+ylab("Change in Carbon Emissions\nper vehicle (kg/MWh)")+theme(legend.position = 'right', plot.margin = margin(0,0,0,1, "cm"))+geom_rect(aes(ymin=591, ymax=631, xmin = 2019, xmax = 2030), fill="darkslategray", alpha=0.1) +
+  geom_errorbar(aes(ymin=286, ymax=336, x = 2030), colour="black", width=.1)+geom_errorbar(aes(ymin=200, ymax=286, x = 2030), colour="black", width=.15)+
+geom_errorbar(aes(ymin=1030, ymax=1320, x = 2030), colour="brown", width=.15)
+
+# geom_line(aes(x=year, y = (ICE_Emissions- b_ICE_Emissions)/(displaced_vehicles-b_vehicles), group = Policy), linetype = 'dotted', color = 'grey30', lwd = 0.8)
+
+#(k1 + k2) / (k3 + k4)
+#ggsave(paste0(folder.path, pollutant, '_emissions_stacked_', sensitivity, '.png'),dpi = 300, width = 10, height = 8)
+
+```
+
+All emissions
+
+```{r}
+emissions_conversion <- data.frame(Pollutant = c('CO2e', 'SO2', 'NOX', 'CH4'), gram_per_mile = c(400, 0, 0.07, 1.9))
+sensitivity <- 'notc'
+Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario)) %>% 
+  select(-scenario_percent, -policy_scenario)
+
+emis_ref <- data.frame()
+b_policy <- 'IRA'
+
+b_Vehicle_Stock <- read_csv(paste0(folder.path, 'Vehicle_stock_summary.csv')) %>% 
+  mutate(Policy = ifelse(policy_scenario == 'IRALOW', 'IRA', policy_scenario)) %>% 
+  filter(Policy == b_policy) %>%
+  mutate(b_Policy = Policy,
+         b_vehicle_total = vehicle_total, 
+         b_EV_percent = total_EV_percent) %>%
+  select(-scenario_percent, -policy_scenario, -vehicle_total, -total_EV_percent, -Policy)
+
+for (pollutant in c('CH4', 'NOX', 'SO2')){
+    b_run_name <- paste0('PSC_', sensitivity, '_', b_policy)
+      b_emis <- read_csv(paste0(finished.path, b_run_name, '/outputs/', 'emit_nat.csv'), show_col_types = FALSE) %>% filter(eall == pollutant)%>% mutate(Value = replace_na(Value, 0), b_CO2_Emissions = replace_na(Value, 0), year = t, B_Policy = b_policy, Pollutant = pollutant) %>% select(-eall, -Value, -t) 
+      emis_t_ref <- data.frame()
+  for (policy in c('aeo', 'IRA', 'Biden', 'EPA', 'netzero')){
+      run_name <- paste0('PSC_', sensitivity, '_', policy)
+      emis <- read_csv(paste0(finished.path, run_name, '/outputs/', 'emit_nat.csv'), show_col_types = FALSE) %>% filter(eall == pollutant)%>% mutate(Value = replace_na(Value, 0), CO2_Emissions = replace_na(Value, 0), year = t, Policy = policy) %>% select(-eall, -Value, -t) 
+      emis_t_ref <- rbind(emis_t_ref, emis)
+  }
+  emis_t_ref <- emis_t_ref %>% merge(Vehicle_Stock, by=c('year', 'Policy')) %>%
+    merge(b_emis, by=c('year')) %>%
+    merge(b_Vehicle_Stock, by=c('year')) %>%
+    merge(emissions_conversion, by =c('Pollutant')) %>%
+    mutate(displaced_vehicles = vehicle_total * (total_EV_percent),
+           ICE_efficiency = (1.03 ** (year-2023)),
+           ICE_Emissions = ((displaced_vehicles + (displaced_vehicles * 0.25 * 0.5))*11500 * (gram_per_mile / 1000000) / ICE_efficiency),
+           b_vehicles = b_vehicle_total * (b_EV_percent),
+           b_ICE_Emissions = ((b_vehicles + (b_vehicles * 0.25 * 0.5))*11500 * (gram_per_mile / 1000000) / ICE_efficiency))
+  emis_ref <- rbind(emis_ref, emis_t_ref)
+}  
+emis_ref$col1 <- 'Full Grid Emissions'
+emis_ref$col2 <- 'Change in Emissions by Policy'
+emis_ref$col3 <- 'Change in Emissions per vehicle'
+k1 <- ggplot(emis_ref %>% filter(year >2022))+#geom_hline(yintercept = 0, color ='grey80')+
+  #geom_hline(yintercept = 395, color="grey", linetype='dashed', lwd = 0.8)+ 
+  geom_line(aes(x=year, y = (CO2_Emissions*0.907/1000000), color = Policy),lwd = 0.8) +
+  #facet_grid(rows =vars(Pollutant))+
+ #geom_line(aes(x=year, y = (ICE_Emissions/1000000), color = Policy),lwd = 0.8, linetype ='dotted') + 
+  ylim(0, NA)+
+  facet_grid(cols = vars(col1), rows= vars(Pollutant),scales="free_y")+ 
+   theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa","EPA" = '#08457e', "IRA" = "#E2D200", "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8"))+ylab("(million metric tons)")+theme(legend.position = 'none', strip.background.y = element_blank(), strip.text.y = element_blank())
+
+k2 <- ggplot(emis_ref %>% filter(Policy != 'aeo', year >2022))+ geom_hline(yintercept=0, color='#C7522B')+
+  geom_line(aes(x=year, y = (CO2_Emissions-b_CO2_Emissions)*0.907/1000000, color = Policy),lwd = 0.8) +
+ geom_line(aes(x=year, y = (ICE_Emissions- b_ICE_Emissions)/1000000, color = Policy),lwd = 0.8, linetype ='dotted') +facet_grid(cols = vars(col2), rows= vars(Pollutant),scales="free_y")+ 
+   theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "netzero"= "#b838a8"))+ylab("(million metric tons)")+theme(legend.position = 'none', strip.background.y = element_blank(), strip.text.y = element_blank())
+
+k3 <- ggplot(emis_ref %>% filter(year >2022))+ geom_hline(yintercept=0, color='#C7522B')+
+  geom_line(aes(x=year, y = (CO2_Emissions-b_CO2_Emissions)*0.907/(vehicle_total * (total_EV_percent - b_EV_percent)), color = Policy),lwd = 0.8) +
+ geom_line(aes(x=year, y = (ICE_Emissions- b_ICE_Emissions)/(displaced_vehicles-b_vehicles), color = Policy),lwd = 0.8, linetype ='dotted') +facet_grid(cols = vars(col3), rows= vars(Pollutant),scales="free_y")+ 
+   theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "EPA" = '#08457e',"IRA" = "#E2D200", "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8"))+ylab("(metric tons/vehicle)")+theme(legend.position = 'none', plot.margin = margin(0,0,0,0.3, "cm"))
+
+k1 + k2 + k3
+
+ggsave(paste0(folder.path, 'all_emissions_stacked_notc.png'),dpi = 300, width = 12, height = 10)
+```
+
+```{r}
+ggplot(CO2_ref %>% filter(year >2022))+
+  geom_hline(yintercept = 385, color="grey", linetype='dashed', lwd = 0.8)+ #mid_damages_2024 - b_mid_damages_2024)/1000000000
+  geom_line(aes(x=year, y = (CO2_Emissions/1000000), color = Policy),lwd = 0.8) +ylim(0,1600)+ #geom_ribbon(aes(x=year, ymin = (CO2_tonnes)/1000000000, ymax = (CO2_tonnes)/1000000, fill = Policy), alpha = 0.2)+
+ # geom_line(aes(x=year, y=CO2_cost - b_CO2_cost, color=policy), linetype = 'dotdash')+
+   theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200","EPA" = '#08457e', "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8"))+ylab("Carbon Emissions (Million Metric Tonnes)")
+#+scale_y_continuous(labels = scales::label_dollar())#+ylab('Change in Mortality Cost in Billions ($2024)')}
+
+```
+
+```{r}
+ggplot(summary_health_damages %>% filter(Sensitivity=='baseline', year >2024))+
+  geom_hline(yintercept = 0, color="#C7522B", lwd = 0.5)+
+  geom_line(aes(x=year, y = (mid_mortality - b_mid_mortality)/(extra_gen*displaced_vehicles), color = Policy)) + geom_ribbon(aes(x=year, ymin = (min_mortality - b_min_mortality)/(extra_gen*displaced_vehicles), ymax = (max_mortality - b_max_mortality)/(extra_gen*displaced_vehicles), fill = Policy), alpha = 0.2)+
+  facet_grid(~ pollutant) + theme_bw()+scale_color_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200","EPA" = '#08457e', "netzero"= "#b838a8"))+scale_fill_manual('Policy', values=c("aeo"="#C7522B", "Biden"="#87cefa", "IRA" = "#E2D200", "EPA" = '#08457e', "netzero"= "#b838a8"))
+```
+
+
+```{r}
+health_damages_gis <- health_damages_gis %>% mutate(Policy = gsub('netzero', 'Net Zero', Policy),
+           Policy = gsub('Biden', 'Biden (2021)', Policy),
+           Policy = gsub('EPA', 'EPA (2024)', Policy))
+ggplot(health_damages_gis %>% filter(Sensitivity == 'baseline', year %in% c(2024, 2030, 2040, 2050), pollutant == 'NOX')) +geom_sf(aes(fill = mid_mortality - b_mid_mortality))+theme_bw()+
+  facet_grid(year ~ Policy)+scale_fill_gradientn(, colors=c('cadetblue4','cadetblue3', 'azure','brown1', 'brown3'))
+
+ggplot(health_damages_gis %>% filter(Sensitivity == 'baseline', year %in% c(2024, 2030, 2040, 2050), pollutant == 'SO2')) +geom_sf(aes(fill = mid_mortality - b_mid_mortality))+theme_bw()+
+  facet_grid(year ~ Policy)+scale_fill_gradientn(, colors=c('cadetblue4','cadetblue3', 'azure','brown1', 'brown3'))
+```
+
+```{r}
+health_map <- health_damages_gis %>% filter(Sensitivity == 'baseline', year %in% c(2024, 2030, 2040, 2050)) %>%group_by(rb, year, Policy) %>% summarise(mortality = sum(mid_mortality)) # - sum(b_mid_mortality)
+ggplot(health_map)+ #abs(Net_Generation-b_Net_Generation)/b_Net_Generation > 0.0005)) +
+  geom_sf(aes(fill = (mortality)))+theme_bw()+
+  facet_grid(year ~ factor(Policy, levels = c('aeo','IRA', 'Biden', 'EPA', 'netzero')))+scale_fill_viridis(paste0('Mortality'), direction = -1, option = "B")+theme(axis.ticks=element_blank(), axis.text=element_blank(), panel.grid.major = element_blank())
+```
+
+```{r}
+health_map <- health_damages_gis %>% filter(pollutant =='SO2', Sensitivity == 'baseline', year %in% c(2024, 2030, 2040, 2050)) %>%group_by(rb, year, Policy) %>% summarise(mortality = sum(mid_mortality)- sum(b_mid_mortality)) %>% mutate(Policy = gsub('netzero', 'Net Zero', Policy),
+           Policy = gsub('Biden', 'Biden (2021)', Policy),
+           Policy = gsub('EPA', 'EPA (2024)', Policy)) # 
+```
+
+```{r}
+
+ggplot(health_map)+ #abs(Net_Generation-b_Net_Generation)/b_Net_Generation > 0.0005)) +
+  geom_sf(aes(fill = (mortality)))+theme_bw()+
+  facet_grid(factor(Policy, levels = c('IRA', 'Biden (2021)', 'EPA (2024)', 'Net Zero')) ~ year)+scale_fill_gradientn(paste0('SO2 Change in Mortality'), colors=c('cadetblue4','cadetblue3', 'azure','brown1', 'brown3'),limits=c(-35, 35))+theme(axis.ticks=element_blank(), axis.text=element_blank(), panel.grid.major = element_blank(),legend.position='bottom', legend.text = element_text(size=9))
+
+ggsave(paste0(folder.path, 'so2_mortality.png'),dpi = 300, width = 6, height = 5)
+
+```
+
+```{r}
+files_to_move <- c( 'reeds-report/report.xlsx')#c('gen_ivrt.csv', 'Cap_firm.csv', 'emit_r.csv', 'health_damages_caused_r.csv', 'emit_nat.csv',)
+folder_names <- list.files(path = paste0(folder.path, 'ReEDS-2.0/runs/finished/') ,full.names=FALSE,recursive=FALSE)
+
+for (folder in folder_names){
+  #dir.create(paste0(folder.path, 'for_plots/', folder))
+  for (file in files_to_move){
+    file.copy(from=paste0(folder.path, 'ReEDS-2.0/runs/finished/', folder, '/outputs/', file), to=paste0(folder.path, 'for_plots/', folder))
+   # print(paste0(folder.path, 'ReEDS-2.0/runs/finished/', folder, '/', file))
+  #  print(paste0(folder.path, '/for_plots/', folder, '/', file))
+  }
+}
+
+```
